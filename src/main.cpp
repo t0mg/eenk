@@ -116,7 +116,7 @@ int main(int argc, char *argv[]) {
 #include "HalTypes.h"
 
 #if HAS_FLASH_CACHE
-#include "hal/esp32/common/FlashCache.h"
+#include "hal/esp32/FlashCache.h"
 #endif
 #include <Arduino.h>
 #include <SD.h>
@@ -163,6 +163,11 @@ String saveFilePath = "";
 uint32_t currentStoryHash = 0;
 
 void setup() {
+  // Assert battery power-rail latches immediately before any USB/Serial wait
+  // (e.g. Seeed Sticky PWR_HOLD/PWR_LOCK), otherwise battery-latched boards
+  // power off as soon as the power button is released.
+  HalInit::holdPowerRails();
+
   Serial.begin(115200);
 #if defined(ARDUINO_USB_CDC_ON_BOOT) && ARDUINO_USB_CDC_ON_BOOT
   unsigned long serialStart = millis();

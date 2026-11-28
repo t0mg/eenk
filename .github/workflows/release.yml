@@ -69,13 +69,13 @@ jobs:
       fail-fast: true
       matrix:
         include:
-          - env: esp32c3
+          - env: x3x4
             artifact: x3x4-firmware
             rename:
               factory: x3x4-firmware-factory.bin
               app:     x3x4-firmware.bin
 
-          - env: esp32s3
+          - env: x4pro
             artifact: x4pro-firmware
             rename:
               factory: x4pro-firmware-factory.bin

@@ -64,27 +64,31 @@ eenky
 
 ### Build System
 
-eenk uses **PlatformIO** with three build environments defined in `platformio.ini`:
+eenk uses **PlatformIO** with the following build environments defined in `platformio.ini`:
 
 | Environment | Target | Purpose |
 |------------|--------|---------|
 | `native` | Host (MinGW/SDL2) | Desktop simulator, renders to SDL2 window |
-| `esp32c3` | ESP32-C3 | Main firmware for Xteink X3 and X4 hardware (unlocked & USB-locked) |
-| `esp32s3` | ESP32-S3 | Main firmware for Xteink X4 Pro hardware |
+| `x3x4` | ESP32-C3 | Main firmware for Xteink X3 and X4 hardware (unlocked & USB-locked) |
+| `x4pro` | ESP32-S3 | Main firmware for Xteink X4 Pro hardware |
+| `x4c` | ESP32-S3 | Main firmware for Xteink X4 Classic hardware |
+| `sticky` | ESP32-S3 | Main firmware for Seeed Studio reTerminal Sticky hardware |
 
 **Build commands:**
 ```sh
 pio run -e native          # Desktop simulator
-pio run -e esp32c3         # Main firmware (X3 / X4)
-pio run -e esp32s3         # Main firmware (X4 Pro)
+pio run -e x3x4            # Main firmware (X3 / X4)
+pio run -e x4pro           # Main firmware (X4 Pro)
+pio run -e x4c             # Main firmware (X4 Classic)
+pio run -e sticky          # Main firmware (Seeed Sticky)
 pio test -e native         # Unit tests (native only)
 ```
 
 > [!NOTE]
-> Both X3/X4 (`esp32c3`) and X4 Pro (`esp32s3`) use symmetric A/B OTA partitions (CrossPoint-compatible layout in `partitions.csv`) and perform in-app SD firmware updates via `src/fwupdate/`. There is no separate `esp32c3_updater` environment.
+> All ESP32 targets (`x3x4`, `x4pro`, `x4c`, `sticky`) use symmetric A/B OTA partitions (CrossPoint-compatible layout in `partitions.csv`) and perform in-app SD firmware updates via `src/fwupdate/`. There is no separate `esp32c3_updater` environment.
 
 > [!IMPORTANT]
-> **After making changes, always build `native`, `esp32c3`, and `esp32s3` targets** to verify cross-platform compatibility. The native build uses host g++ with SDL2; the ESP32 builds use the ESP-IDF Arduino framework.
+> **After making changes, always build `native`, `x3x4`, `x4pro`, `x4c`, and `sticky` targets** to verify cross-platform compatibility. The native build uses host g++ with SDL2; the ESP32 builds use the ESP-IDF Arduino framework.
 
 ### Partition Layout
 
@@ -102,7 +106,7 @@ Both ESP32-C3 (X3/X4) and ESP32-S3 (X4 Pro) share the same 16 MB CrossPoint-comp
 **Key constraints:**
 - `app0` and `app1` are symmetric 6.25 MiB OTA slots so devices (including USB-locked units) can update `eenk` or switch back to CrossPoint directly from the MicroSD card without repartitioning.
 - On X3/X4 (no PSRAM), `FlashCache` uses `spiffs` as a raw erase/write/mmap story cache (max 3.375 MiB) and falls back to legacy `ink_cache` partitions if present.
-- On X4 Pro, stories load directly into PSRAM (`HAS_FLASH_CACHE = 0`).
+- On ESP32-S3 targets (X4 Pro, X4 Classic, Seeed Sticky), stories load directly into PSRAM (`HAS_FLASH_CACHE = 0`).
 - `src/fwupdate/` contains verbatim CrossPoint Reader flasher files (MIT licensed, see `src/fwupdate/LICENSE`). Never edit the verbatim files directly; extend `src/fwupdate/compat/HalStorage.h` instead.
 
 ### Source Code Layout
@@ -129,9 +133,18 @@ src/
 │   └── LICENSE                 # CrossPoint Reader MIT license notice
 ├── hal/
 │   ├── IDisplay.h            # Display hardware abstraction interface
+│   ├── IFrontlight.h         # Frontlight hardware abstraction interface
 │   ├── IInput.h              # Input hardware abstraction interface
 │   ├── IStorage.h            # Storage hardware abstraction interface
-│   ├── esp32/                # ESP32-C3 hardware implementations
+│   ├── esp32/                # Unified BoardConfig-driven ESP32-C3/S3 HAL
+│   │   ├── HalTypes.h        # Target capability macros & type aliases
+│   │   ├── HalInit.cpp/.h    # Power rails, cold-boot recovery, sleep, peripherals
+│   │   ├── EspEinkDisplay.cpp/.h   # FreeInkDisplay + GfxRenderer wrapper
+│   │   ├── EspInput.cpp/.h         # FreeInk InputManager (buttons + touch)
+│   │   ├── EspFrontlight.h         # FreeInk FrontlightManager wrapper
+│   │   ├── EspSdStorage.cpp/.h     # SPI SD storage (X3/X4, Sticky)
+│   │   ├── EspSdmmcStorage.cpp/.h  # SDMMC storage (X4 Pro, X4 Classic)
+│   │   └── FlashCache.cpp/.h       # Raw flash mmap story cache (non-PSRAM)
 │   └── sdl/                  # SDL2 desktop simulation implementations
 │       └── mock/             # Mock Arduino/ESP headers for native build
 ├── os/
@@ -201,9 +214,9 @@ eenk uses a lot of code originally from the [papyrix-reader](https://github.com/
 
 ### Hardware Notes
 
-- **Supported Devices**: Xteink X3 (792×528, UC8253/UC8279), Xteink X4 (800×480, SSD1677), Xteink X4 Pro (800×480, SSD1677/UC8179)
+- **Supported Devices**: Xteink X3 (792×528, UC8253/UC8279), Xteink X4 (800×480, SSD1677), Xteink X4 Pro (800×480, SSD1677/UC8179, touch + frontlight), Xteink X4 Classic (800×480, SSD1677/UC8179/UC8279, buttons-only), Seeed Studio reTerminal Sticky (800×480, SSD1677, touch)
 - **Display**: Monochrome e-ink display driven via FreeInk SDK facade
-- **MCU**: ESP32-C3 (X3/X4) or ESP32-S3 (X4 Pro)
+- **MCU**: ESP32-C3 (X3/X4) or ESP32-S3 (X4 Pro, X4 Classic, Sticky)
 - **Storage**: SD card (SPI/SDMMC) + 16 MB flash
 - **Power**: Latching power circuit — deep sleep physically cuts power, destroying RTC memory. Always test sleep/wake on battery, NOT USB (USB keeps the MCU powered, giving false results).
 
@@ -341,14 +354,16 @@ Shortcuts are defined in `app/main-process/appmenus.js`. Key shortcuts include `
 
 After making firmware changes in eenk:
 - [ ] `pio run -e native; Copy-Item -Path ".pio\build\native\program.exe" -Destination "..\eenky\app\main-process\ink\win\eenk-sim.exe" -Force` builds successfully
-- [ ] `pio run -e esp32c3` builds successfully
-- [ ] `pio run -e esp32s3` builds successfully
+- [ ] `pio run -e x3x4` builds successfully
+- [ ] `pio run -e x4pro` builds successfully
+- [ ] `pio run -e x4c` builds successfully
+- [ ] `pio run -e sticky` builds successfully
 - [ ] `pio test -e native` passes (golden screenshots match or are intentionally updated)
 
 ### Commit & Release Workflow
 
 1. Make firmware or documentation changes in the **primary eenk repo** and commit/push them to `origin/main`.
-2. Test `native`, `esp32c3`, and `esp32s3` targets before finishing firmware changes.
+2. Test `native`, `x3x4`, `x4pro`, `x4c`, and `sticky` targets before finishing firmware changes.
 3. If changes affect the simulator, `WritingForEenk.md`, or web tools:
    - Switch to the `eenky` repository.
    - Run `cd app && npm run update-submodules` to pull the latest `eenk` commit, recompile binaries, synchronize `eenk_version.txt`, and regenerate `CombinedDocumentation.md` / `embedded.html`.

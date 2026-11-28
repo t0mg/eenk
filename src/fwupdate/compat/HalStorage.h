@@ -10,8 +10,8 @@
 //   HalFile::{read, fileSize, close, operator bool}
 // If a future flasher re-sync needs more, extend HERE, never fork the flasher.
 //
-// Only compiled into [env:esp32c3_locked] (see platformio.ini build_src_filter
-// exclusions + -Isrc/fwupdate/compat on the locked env).
+// Compiled into all ESP32 environments (excluded from [env:native] via
+// platformio.ini build_src_filter).
 
 #include <Arduino.h>
 

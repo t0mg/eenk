@@ -154,10 +154,12 @@ bool ModalDialogWidget::show(IDisplay &display, IInput &input,
       }
     }
 
-    if (ev == ButtonEvent::QUIT || ev == ButtonEvent::LEFT || ev == ButtonEvent::BACK) {
+    if (ev == ButtonEvent::QUIT || ev == ButtonEvent::LEFT ||
+        ev == ButtonEvent::UP || ev == ButtonEvent::BACK) {
       input.resetActivityTimer();
       return false;
-    } else if (ev == ButtonEvent::RIGHT || ev == ButtonEvent::CONFIRM) {
+    } else if (ev == ButtonEvent::RIGHT || ev == ButtonEvent::DOWN ||
+               ev == ButtonEvent::CONFIRM) {
       input.resetActivityTimer();
       return true;
     }

@@ -4,8 +4,8 @@
  * eenk — IInput: Platform-agnostic input interface
  *
  * Implemented by:
- *   SDLInput   (PLATFORM_NATIVE)   — keyboard mapping via SDL_PollEvent
- *   ADCInput   (PLATFORM_ESP32)    — resistor-ladder ADC polling (M2)
+ *   SDLInput   (PLATFORM_NATIVE)   — keyboard & mouse mapping via SDL_PollEvent
+ *   EspInput   (PLATFORM_ESP32)    — unified BoardConfig-driven InputManager (buttons + touch)
  */
 
 /** All possible button events the game engine cares about. */

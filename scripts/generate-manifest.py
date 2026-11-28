@@ -71,7 +71,7 @@ def build_manifest(release: str, base_url: str, artifacts_dir: str) -> dict:
     ok = True
 
     # Expected artifact filenames (produced by PlatformIO + merge_firmware.py)
-    X4_FACTORY   = 'x3x4-firmware-factory.bin'   # renamed by CI from esp32c3 build
+    X4_FACTORY   = 'x3x4-firmware-factory.bin'   # renamed by CI from x3x4 build
     X4_APP       = 'x3x4-firmware.bin'
     X4PRO_FACTORY = 'x4pro-firmware-factory.bin'
     X4PRO_APP    = 'x4pro-firmware.bin'

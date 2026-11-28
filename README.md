@@ -7,10 +7,15 @@ Welcome to **eenk**, a custom firmware designed to run **Ink** interactive ficti
 
 > **USB-Lock support (since v0.2.0)**: Because `eenk` now uses the same partition table as [Crosspoint](https://crosspointreader.com/), locked X3/X4/X4Pro devices with Crosspoint installed can flash `eenk` directly from the MicroSD card using the app-only `firmware.bin`.
 
-This project supports three build configurations managed via PlatformIO:
+This project supports the following build configurations managed via PlatformIO:
 - **`native`**: A desktop simulation of the runtime, using an 800x480 SDL2 graphical window to simulate the e-ink display for testing.
-- **`esp32c3`**: The main firmware build for ESP32-C3 hardware (Xteink X3 and X4, both USB-unlocked and USB-locked).
-- **`esp32s3`**: The firmware build for ESP32-S3 hardware (Xteink X4 Pro).
+- **`x3x4`**: The main firmware build for ESP32-C3 hardware (Xteink X3 and X4, both USB-unlocked and USB-locked).
+- **`x4pro`**: The firmware build for ESP32-S3 hardware (Xteink X4 Pro).
+- **`x4c`**: The firmware build for ESP32-S3 hardware (Xteink X4 Classic).
+- **`sticky`**: The firmware build for ESP32-S3 hardware (Seeed Studio reTerminal Sticky).
+
+> [!CAUTION]
+> X4 Classic and Sticky have not yet been tested on actual hardware and are therefore currently not distributed in eenk releases.
 
 ---
 
@@ -62,9 +67,9 @@ pio test -e native
 
 ---
 
-## ESP32-C3 Target (`esp32c3` configuration)
+## ESP32-C3 Target (`x3x4` configuration)
 
-The `esp32c3` environment builds the firmware for physical ESP32-C3 hardware (Xteink X3 and X4).
+The `x3x4` environment builds the firmware for physical ESP32-C3 hardware (Xteink X3 and X4).
 
 ### Story Caching & Memory Mapping (`spiffs`)
 
@@ -77,40 +82,40 @@ Because the ESP32-C3 lacks onboard PSRAM, its 400KB of internal SRAM is insuffic
 
 To compile the firmware for the Xteink X3 / X4:
 ```powershell
-pio run -e esp32c3
+pio run -e x3x4
 ```
-This produces `.pio/build/esp32c3/firmware.bin` (app-only, SD-flashable on locked & unlocked devices) and **`.pio/build/esp32c3/firmware-factory.bin`** (merged bootloader + partition table + app, used by the Web Flasher and eenky IDE).
+This produces `.pio/build/x3x4/firmware.bin` (app-only, SD-flashable on locked & unlocked devices) and **`.pio/build/x3x4/firmware-factory.bin`** (merged bootloader + partition table + app, used by the Web Flasher and eenky IDE).
 
 Flashing via CLI:
 ```powershell
-pio run -e esp32c3 -t upload
+pio run -e x3x4 -t upload
 ```
 
 Alternatively, you can flash using the **Flash** tab within the eenky IDE, or copy `firmware.bin` to your MicroSD card and flash via **Settings → SD Firmware Update**.
 
 ---
 
-## ESP32-S3 Target (`esp32s3` configuration)
+## ESP32-S3 Targets (`x4pro`, `x4c`, `sticky`)
 
-The `esp32s3` environment builds the firmware for Xteink X4 Pro hardware.
+The `x4pro`, `x4c`, and `sticky` environments build firmware for ESP32-S3 hardware (Xteink X4 Pro, Xteink X4 Classic, and Seeed Studio reTerminal Sticky).
 
 ### Key Architectural Differences
 
-The ESP32-S3 target differs from the ESP32-C3 implementation in a couple of key ways:
+The ESP32-S3 targets differ from the ESP32-C3 implementation in a couple of key ways:
 
-- **Direct PSRAM Execution**: The X4 Pro includes onboard PSRAM, allowing Ink stories to be loaded directly into memory rather than using flash memory mapping.
-- **Hardware Enhancements**: Support for hardware enhancements over older models, from full **touchscreen input** to **frontlight controls** and finer battery monitor with charging status detection.
+- **Direct PSRAM Execution**: ESP32-S3 targets include onboard PSRAM, allowing Ink stories to be loaded directly into memory rather than using flash memory mapping.
+- **Hardware Enhancements**: Board-specific capabilities (such as **touchscreen input**, **frontlight controls**, and I²C fuel-gauge battery monitoring) are driven directly from `freeink-sdk`'s `BoardConfig`.
 
 ### Building & Flashing
 
-To compile the firmware for the Xteink X4 Pro:
+To compile the firmware for the Xteink X4 Pro (or `x4c` / `sticky`):
 ```powershell
-pio run -e esp32s3
+pio run -e x4pro
 ```
 
 Flashing via CLI:
 ```powershell
-pio run -e esp32s3 -t upload
+pio run -e x4pro -t upload
 ```
 
 ---

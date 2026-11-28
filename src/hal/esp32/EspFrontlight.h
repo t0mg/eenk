@@ -1,12 +1,12 @@
 #pragma once
-#ifdef PLATFORM_ESP32
+#if defined(PLATFORM_ESP32) && FREEINK_CAP_FRONTLIGHT
 
 #include "hal/IFrontlight.h"
 #include <FrontlightManager.h>
 
 class EspFrontlight : public IFrontlight {
 public:
-  EspFrontlight() : _frontlightManager() { _frontlightManager.begin(); };
+  EspFrontlight() : _frontlightManager() { _frontlightManager.begin(); }
   ~EspFrontlight() override = default;
 
   void on() override { _frontlightManager.on(); }
@@ -28,4 +28,4 @@ private:
   FrontlightManager _frontlightManager;
 };
 
-#endif
+#endif // PLATFORM_ESP32 && FREEINK_CAP_FRONTLIGHT

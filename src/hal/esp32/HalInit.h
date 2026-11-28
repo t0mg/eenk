@@ -5,8 +5,10 @@
 class BatteryMonitor;
 
 namespace HalInit {
+    // Assert battery power-rail latches immediately at boot (before USB/Serial wait).
+    void holdPowerRails();
     void earlyBootCheck();
-    // True when LEFT (GPIO0) was held at cold boot (Left+Power SD recovery).
+    // True when the board's UP/recovery key was held at cold boot.
     bool recoveryRequested();
     void initHardware();
     bool mountSdForUpdater();
