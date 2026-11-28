@@ -5,6 +5,7 @@ Welcome to **eenk**, a custom firmware designed to run **Ink** interactive ficti
 > [!TIP]
 > If you are interested in installing and using eenk rather than looking at firmware development, check out the [eenk website](https://t0mg.github.io/eenk/)!
 
+> [!NOTE]
 > **USB-Lock support (since v0.2.0)**: Because `eenk` now uses the same partition table as [Crosspoint](https://crosspointreader.com/), locked X3/X4/X4Pro devices with Crosspoint installed can flash `eenk` directly from the MicroSD card using the app-only `firmware.bin`.
 
 This project supports the following build configurations managed via PlatformIO:
