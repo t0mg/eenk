@@ -157,7 +157,7 @@ Every build compiles `EENK_VERSION_STR` into flash via `scripts/build_version.py
 
 ## Credits & Acknowledgments
 
-eenk builds upon the work of open-source firmware projects, drivers, and runtime libraries, including the [CrossPoint Reader](https://github.com/crosspoint-reader/crosspoint-reader) SD firmware flasher (`src/fwupdate/`, MIT License). See [credits.md](credits.md) for the complete list of credits and software acknowledgments.
+eenk builds upon the work of open-source firmware projects, drivers, and runtime libraries. See [here](credits.md) for the complete list of credits and software acknowledgments.
 
 ## License
 
