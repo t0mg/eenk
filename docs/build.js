@@ -213,14 +213,24 @@ function generateCatalogGrid(catalogJsonPath) {
       }
     }
     const hasFiles = Array.isArray(story.files) && story.files.length > 0;
-    const installBtn = hasFiles
-      ? `<a href="../device-manager/?story=${encodeURIComponent(slug)}" class="btn btn-primary" style="text-decoration:none;">
+    const customAction = story.action && story.action.href && story.action.label ? story.action : null;
+
+    let installBtn = '';
+    if (hasFiles) {
+      installBtn = `<a href="../device-manager/?story=${encodeURIComponent(slug)}" class="btn btn-primary" style="text-decoration:none;">
         <span class="material-symbols-outlined">bolt</span>
         <span class="btn-label">Install</span>
-      </a>`
-      : '';
+      </a>`;
+    } else if (customAction) {
+      const actionIcon = customAction.icon || 'bolt';
+      const externalAttrs = /^https?:\/\//i.test(customAction.href) ? ' target="_blank" rel="noopener noreferrer"' : '';
+      installBtn = `<a href="${customAction.href}"${externalAttrs} class="btn btn-primary" style="text-decoration:none;">
+        <span class="material-symbols-outlined">${actionIcon}</span>
+        <span class="btn-label">${customAction.label}</span>
+      </a>`;
+    }
 
-    const websiteBtnClass = hasFiles ? 'btn-secondary' : 'btn-primary';
+    const websiteBtnClass = installBtn ? 'btn-secondary' : 'btn-primary';
     const websiteBtn = websiteLink
       ? `<a href="${websiteLink}" target="_blank" rel="noopener noreferrer" class="btn ${websiteBtnClass}" title="${websiteHost}">
         <span class="material-symbols-outlined">open_in_new</span>

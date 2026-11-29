@@ -12,6 +12,17 @@
       "../assets/stories/psyphon/Quantico-italic.epdfont"
     ]
   },
+  "lone-wolf": {
+    "title": "Lone Wolf Series",
+    "author": "Joe Dever (ink port by fnf)",
+    "description": "Playable ports of Joe Dever's classic <i>Lone Wolf</i> solo gamebooks from Project Aon, featuring combat, disciplines, inventory, and illustrations.<br><br><i>Converted locally on your computer for personal use via eenky's built-in Story Converter.</i>",
+    "website": "https://github.com/fnf/eenk-stories-lone-wolf",
+    "action": {
+      "label": "Convert with eenky",
+      "href": "../eenky/",
+      "icon": "bolt"
+    }
+  },
   "the-intercept": {
     "title": "The Intercept",
     "author": "Jon Ingold",
@@ -56,5 +67,17 @@
       "../assets/stories/row_row_row/story.bin",
       "../assets/stories/row_row_row/story.media"
     ]
+  },
+  "panique-a-mandonez": {
+    "title": "Panique à Mandonez",
+    "author": "Ju / smwhr",
+    "description": "When you learn that the Comtesse de Peyrian has disappeared, you hop on a bus to Mandonez, a quiet Gers village you have never set foot in. Explore, question the locals, and investigate to uncover the truth.<br><br><i>French language game · Concours de Fiction Interactive Francophone 2024</i>",
+    "website": "https://smwhr.itch.io/panique-a-mandonez",
+    "thumbnail": "../assets/stories/panique_a_mandonez/thumbnail.jpg",
+    "action": {
+      "label": "Install",
+      "href": "../device-manager/?url=https%3A%2F%2Fblog.smwhr.net%2Fshare%2Fmandonez%2FPaniqueAMandonez.eenk",
+      "icon": "bolt"
+    }
   }
 }

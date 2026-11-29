@@ -2,9 +2,9 @@
 
 # Stories Showcase
 
-Here is a selection of Interactive Fiction stories ready to play on your eenk device. More to come soon!
+Here is a selection of Interactive Fiction stories ready to play on your eenk device.
 
-Click **Install** to open the Device Manager and install over USB with a single click.
+Click **Install** to open the Device Manager and install over USB with a single click (note: some stories need to be built locally with [eenky's story converter](../eenky/)).
 
 <!-- CATALOG_GRID -->
 

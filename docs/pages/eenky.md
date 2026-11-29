@@ -45,7 +45,8 @@ Microsoft Defender SmartScreen flags downloads from unverified publishers:
 - **One-click compile** - runs the custom `inklecate → inkcpp_cl → eenkPackage` pipeline to produce a self-contained `.eenk` story package, automatically converts `.ttf` files to `.epdfont` format, and dithers and packs images into `.media`
 - **Built-in simulator** - test your story and preview what it will look like on a simulated, pixel-perfect 800×480 e-ink display
 - **Device Manager** - easily transfer stories and save files over USB, without ever pulling the SD card out (also available [on this website](/device-manager)).
-- **Flash Firmware** - wizard-style flasher for installing and updating the firmware (also available [on this website](/flasher)).
+- **Firmware Flasher** - wizard-style flasher for installing and updating the firmware (also available [on this website](/flasher)).
+- **Story Converter** - built-in wizard for converting compatible gamebook and story repositories (such as Project Aon's Lone Wolf) locally in a sandboxed Python runtime into `.eenk` packages or editable Ink projects, with automatic update detection. Interested in creating a converter repository? See the [Story Converter & Manifest Specification](https://github.com/t0mg/eenky/blob/master/docs/story-converter.md).
 - **Dark Theme** - turn off the lights in one click.
 
 </div>
