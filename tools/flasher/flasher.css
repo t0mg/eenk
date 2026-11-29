@@ -500,8 +500,8 @@ select#version-select {
 }
 
 .flash-log {
-  background: var(--color-fg);
-  color: #D4D4D4;
+  background: #111111;
+  color: #E4E4E4;
   font-family: 'Courier New', Courier, monospace;
   font-size: 0.78rem;
   line-height: 1.5;
