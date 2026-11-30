@@ -41,11 +41,21 @@ EspEinkDisplay::EspEinkDisplay()
 
   // On boards where SPI SD shares the display SPI bus, ensure MISO is attached
   // to the SPI controller so SD.begin() can read without reinitializing the bus.
+  // The panel driver has usually started the bus already (SSD1677 passes no
+  // MISO), and SPIClass::begin() is a no-op once the bus is running, so attach
+  // the pin to the live bus directly.
   const auto &d = BoardConfig::ACTIVE.display;
   const auto &sd = BoardConfig::ACTIVE.sd;
   if (BoardConfig::ACTIVE.sdmmc.busWidth == 0 && !sd.separateSpi &&
       sd.miso >= 0) {
-    SPI.begin(d.sclk, sd.miso, d.mosi, d.cs);
+    if (SPI.bus()) {
+      if (!spiAttachMISO(SPI.bus(), sd.miso)) {
+        Serial.printf("[Display] Failed to attach SD MISO (GPIO%d) to SPI bus\n",
+                      sd.miso);
+      }
+    } else {
+      SPI.begin(d.sclk, sd.miso, d.mosi, d.cs);
+    }
   }
 
   _gfxRenderer.begin();
