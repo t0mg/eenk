@@ -2527,6 +2527,32 @@ void test_auto_checkpoint_pre_choice_and_rewind(void) {
   storage.deleteFile("test/scratch_autocp_on.sav.tmp");
 }
 
+void test_sdl_storage_virtual_save_path(void) {
+  SDLStorage storage;
+  const char *virtualPath = "/.eenk_saves/test_sdl_virtual.sav";
+  const char *virtualTmp = "/.eenk_saves/test_sdl_virtual.sav.tmp";
+  storage.deleteFile(virtualPath);
+  storage.deleteFile(virtualTmp);
+
+  const uint8_t payload[] = {'E', 'N', 'K', '2', 1, 2, 3, 4};
+  TEST_ASSERT_TRUE(storage.writeStream(virtualTmp, [&](IFileWriter &w) {
+    return w.write(payload, sizeof(payload));
+  }));
+  TEST_ASSERT_TRUE(storage.fileExists(virtualTmp));
+  TEST_ASSERT_TRUE(storage.renameFile(virtualTmp, virtualPath));
+  TEST_ASSERT_FALSE(storage.fileExists(virtualTmp));
+  TEST_ASSERT_TRUE(storage.fileExists(virtualPath));
+
+  uint8_t readBack[sizeof(payload)] = {};
+  TEST_ASSERT_TRUE(storage.readStream(virtualPath, [&](IFileReader &r) {
+    return r.read(readBack, sizeof(readBack)) == sizeof(readBack);
+  }));
+  TEST_ASSERT_EQUAL_UINT8_ARRAY(payload, readBack, sizeof(payload));
+
+  TEST_ASSERT_TRUE(storage.deleteFile(virtualPath));
+  TEST_ASSERT_FALSE(storage.fileExists(virtualPath));
+}
+
 void test_story_random_reseeding(void) {
   SDLStorage storage;
   StoryMetadata meta;
@@ -3745,6 +3771,7 @@ int main(int argc, char **argv) {
   RUN_TEST(test_save_manager_tmp_recovery);
   RUN_TEST(test_auto_checkpoint_disabled_by_default);
   RUN_TEST(test_auto_checkpoint_pre_choice_and_rewind);
+  RUN_TEST(test_sdl_storage_virtual_save_path);
   RUN_TEST(test_story_random_reseeding);
   RUN_TEST(test_checkpoint_tag_parsing);
   RUN_TEST(test_runtime_error_modal_and_recovery);

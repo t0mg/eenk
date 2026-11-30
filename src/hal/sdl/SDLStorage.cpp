@@ -3,15 +3,43 @@
 #include "SDLStorage.h"
 #include <cstdio>
 #include <cstring>
+#include <string>
+#ifdef _WIN32
+#include <direct.h>
+#else
+#include <sys/stat.h>
+#endif
+
+namespace {
+std::string resolvePath(const char* path, bool ensureParentDir = false)
+{
+    if (!path) return "";
+    // Map virtual SD-root save paths ("/.eenk_saves/...") to a relative
+    // ".eenk_saves/..." directory in the simulator's working directory so
+    // saves and checkpoints work on desktop without root filesystem access.
+    if (std::strncmp(path, "/.eenk_saves/", 13) == 0) {
+        if (ensureParentDir) {
+#ifdef _WIN32
+            _mkdir(".eenk_saves");
+#else
+            mkdir(".eenk_saves", 0755);
+#endif
+        }
+        return std::string(path + 1);
+    }
+    return std::string(path);
+}
+} // namespace
 
 // ─────────────────────────────────────────────────────────────────────────────
 const unsigned char* SDLStorage::readFileBinary(const char* path, std::size_t* outSize)
 {
     if (outSize) *outSize = 0;
 
-    FILE* f = fopen(path, "rb");
+    std::string resolved = resolvePath(path);
+    FILE* f = fopen(resolved.c_str(), "rb");
     if (!f) {
-        fprintf(stderr, "[SDLStorage] Cannot open: %s\n", path);
+        fprintf(stderr, "[SDLStorage] Cannot open: %s\n", resolved.c_str());
         return nullptr;
     }
 
@@ -56,7 +84,8 @@ public:
 
 bool SDLStorage::writeStream(const char* path, const std::function<bool(IFileWriter&)>& writer)
 {
-    FILE* f = fopen(path, "wb");
+    std::string resolved = resolvePath(path, /*ensureParentDir=*/true);
+    FILE* f = fopen(resolved.c_str(), "wb");
     if (!f) return false;
     SDLFileWriter fw(f);
     bool ok = writer(fw);
@@ -97,7 +126,8 @@ public:
 
 bool SDLStorage::readStream(const char* path, const std::function<bool(IFileReader&)>& reader)
 {
-    FILE* f = fopen(path, "rb");
+    std::string resolved = resolvePath(path);
+    FILE* f = fopen(resolved.c_str(), "rb");
     if (!f) return false;
     SDLFileReader fr(f);
     bool ok = reader(fr);
@@ -107,14 +137,17 @@ bool SDLStorage::readStream(const char* path, const std::function<bool(IFileRead
 
 bool SDLStorage::renameFile(const char* oldPath, const char* newPath)
 {
-    std::remove(newPath);
-    return std::rename(oldPath, newPath) == 0;
+    std::string resolvedOld = resolvePath(oldPath);
+    std::string resolvedNew = resolvePath(newPath, /*ensureParentDir=*/true);
+    std::remove(resolvedNew.c_str());
+    return std::rename(resolvedOld.c_str(), resolvedNew.c_str()) == 0;
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
 bool SDLStorage::writeFileBinary(const char* path, const unsigned char* data, std::size_t size)
 {
-    FILE* f = fopen(path, "wb");
+    std::string resolved = resolvePath(path, /*ensureParentDir=*/true);
+    FILE* f = fopen(resolved.c_str(), "wb");
     if (!f) return false;
     size_t written = fwrite(data, 1, size, f);
     fclose(f);
@@ -124,13 +157,15 @@ bool SDLStorage::writeFileBinary(const char* path, const unsigned char* data, st
 // ─────────────────────────────────────────────────────────────────────────────
 bool SDLStorage::deleteFile(const char* path)
 {
-    return remove(path) == 0;
+    std::string resolved = resolvePath(path);
+    return remove(resolved.c_str()) == 0;
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
 bool SDLStorage::fileExists(const char* path)
 {
-    FILE* f = fopen(path, "rb");
+    std::string resolved = resolvePath(path);
+    FILE* f = fopen(resolved.c_str(), "rb");
     if (f) { fclose(f); return true; }
     return false;
 }
