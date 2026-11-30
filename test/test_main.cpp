@@ -2362,6 +2362,171 @@ void test_save_manager_restart_clear(void) {
   TEST_ASSERT_FALSE(storage.fileExists(testSavePath));
 }
 
+void test_save_manager_tmp_recovery(void) {
+  SDLStorage storage;
+  const char *savePath = "test/scratch_tmp_recovery.sav";
+  const char *tmpPath = "test/scratch_tmp_recovery.sav.tmp";
+  storage.deleteFile(savePath);
+  storage.deleteFile(tmpPath);
+
+  StorySaveManager writer;
+  writer.init(savePath, 0xCAFEBABE);
+  uint8_t snap[] = {10, 20, 30, 40};
+  std::deque<WrappedLine> hist;
+  writer.saveCheckpoint("Chapter 1", snap, sizeof(snap), hist);
+  TEST_ASSERT_TRUE(writer.writeSaveFile(storage));
+  TEST_ASSERT_TRUE(storage.fileExists(savePath));
+
+  // 1. Simulate power loss between deleteFile(.sav) and renameFile(.sav.tmp, .sav)
+  TEST_ASSERT_TRUE(storage.renameFile(savePath, tmpPath));
+  TEST_ASSERT_FALSE(storage.fileExists(savePath));
+  TEST_ASSERT_TRUE(storage.fileExists(tmpPath));
+
+  StorySaveManager recovered;
+  recovered.init(savePath, 0xCAFEBABE);
+  TEST_ASSERT_TRUE(recovered.loadSaveFile(storage, nullptr));
+  TEST_ASSERT_TRUE(storage.fileExists(savePath));
+  TEST_ASSERT_FALSE(storage.fileExists(tmpPath));
+  TEST_ASSERT_EQUAL(1, (int)recovered.getCheckpoints().size());
+  TEST_ASSERT_EQUAL_STRING("Chapter 1",
+                           recovered.getCheckpoints()[0].title.c_str());
+
+  // 2. Simulate orphaned .sav.tmp left alongside a valid .sav (interrupted write)
+  const uint8_t garbage[] = {'B', 'A', 'D'};
+  TEST_ASSERT_TRUE(storage.writeFileBinary(tmpPath, garbage, sizeof(garbage)));
+  TEST_ASSERT_TRUE(storage.fileExists(tmpPath));
+
+  StorySaveManager clean;
+  clean.init(savePath, 0xCAFEBABE);
+  TEST_ASSERT_TRUE(clean.loadSaveFile(storage, nullptr));
+  TEST_ASSERT_FALSE(storage.fileExists(tmpPath));
+  TEST_ASSERT_EQUAL(1, (int)clean.getCheckpoints().size());
+
+  // 3. clearAll removes both .sav and any leftover .sav.tmp
+  TEST_ASSERT_TRUE(storage.writeFileBinary(tmpPath, garbage, sizeof(garbage)));
+  clean.clearAll(storage);
+  TEST_ASSERT_FALSE(storage.fileExists(savePath));
+  TEST_ASSERT_FALSE(storage.fileExists(tmpPath));
+}
+
+void test_auto_checkpoint_disabled_by_default(void) {
+  SDLStorage storage;
+  TestDisplay display;
+  MockInput input;
+  InkEngine engine(display, input, storage);
+
+  const char *storyPath = "docs/assets-webonly/stories/the_intercept/story.bin";
+  const char *savePath = "test/scratch_autocp_off.sav";
+  storage.deleteFile(savePath);
+
+  TEST_ASSERT_TRUE(engine.loadStory(storyPath));
+  TEST_ASSERT_FALSE(engine.isAutoCheckpointEnabled());
+
+  engine.getSaveManager().init(savePath, engine.getSaveManager().getStoryHash());
+  engine.update(); // RUNNING_TEXT -> WAITING_INPUT
+  TEST_ASSERT_EQUAL(InkEngine::State::WAITING_INPUT, engine.getState());
+  TEST_ASSERT_TRUE(engine.getStoryManager().runner()->has_choices());
+
+  TEST_ASSERT_TRUE(engine.choose(0));
+  TEST_ASSERT_FALSE(engine.getSaveManager().hasUnnamedCheckpoint());
+  TEST_ASSERT_FALSE(storage.fileExists(savePath));
+}
+
+void test_auto_checkpoint_pre_choice_and_rewind(void) {
+  SDLStorage storage;
+  const char *srcStory = "docs/assets-webonly/stories/the_intercept/story.bin";
+  const char *patchedStory = "test/scratch_autocp_story.bin";
+  const char *savePath = "test/scratch_autocp_on.sav";
+  storage.deleteFile(patchedStory);
+  storage.deleteFile(savePath);
+  storage.deleteFile("test/scratch_autocp_on.sav.tmp");
+
+  // Clone the_intercept/story.bin and set StoryMetadata::FLAG_AUTO_CHECKPOINT
+  size_t rawSize = 0;
+  const unsigned char *rawData = storage.readFileBinary(srcStory, &rawSize);
+  TEST_ASSERT_NOT_NULL(rawData);
+  TEST_ASSERT_TRUE(rawSize > StoryMetadata::SIZE);
+
+  std::vector<uint8_t> patched(rawData, rawData + rawSize);
+  storage.freeBuffer(rawData);
+
+  StoryMetadata meta;
+  TEST_ASSERT_TRUE(StoryMetadata::parse(patched.data(), patched.size(), &meta));
+  TEST_ASSERT_FALSE(meta.hasAutoCheckpoint());
+  meta.flags |= StoryMetadata::FLAG_AUTO_CHECKPOINT;
+  memcpy(patched.data(), &meta, StoryMetadata::SIZE);
+  TEST_ASSERT_TRUE(
+      storage.writeFileBinary(patchedStory, patched.data(), patched.size()));
+
+  TestDisplay display;
+  MockInput input;
+  InkEngine engine(display, input, storage);
+  TEST_ASSERT_TRUE(engine.loadStory(patchedStory));
+  TEST_ASSERT_TRUE(engine.isAutoCheckpointEnabled());
+
+  uint32_t hash = engine.getSaveManager().getStoryHash();
+  engine.getSaveManager().init(savePath, hash);
+
+  // Advance to first choice prompt
+  engine.update();
+  TEST_ASSERT_EQUAL(InkEngine::State::WAITING_INPUT, engine.getState());
+  auto &runner = engine.getStoryManager().runner();
+  TEST_ASSERT_TRUE(runner->has_choices());
+  size_t beforeChoiceCount = runner->num_choices();
+  std::string beforeChoice0 = runner->get_choice(0)->text();
+  size_t beforeHistSize = engine.getDisplayManager().getHistorySize();
+  TEST_ASSERT_GREATER_THAN(0, beforeHistSize);
+  TEST_ASSERT_FALSE(engine.getDisplayManager().getHistory().back().isOld);
+
+  // Confirm choice 0 -> auto-checkpoint must capture pre-choice state
+  TEST_ASSERT_TRUE(engine.choose(0));
+  TEST_ASSERT_TRUE(engine.getSaveManager().hasUnnamedCheckpoint());
+  TEST_ASSERT_TRUE(storage.fileExists(savePath));
+
+  // Advance text after the choice
+  engine.update();
+  TEST_ASSERT_GREATER_THAN(beforeHistSize,
+                           engine.getDisplayManager().getHistorySize());
+
+  // Add a named checkpoint after the choice ("abandoned future")
+  engine.triggerCheckpoint("Chapter After Choice");
+  TEST_ASSERT_EQUAL(2, (int)engine.getSaveManager().getCheckpoints().size());
+  TEST_ASSERT_TRUE(engine.getSaveManager().hasNamedCheckpoints());
+
+  // Rewind to the auto-saved unnamed checkpoint
+  int cpIdx = engine.getSaveManager().getUnnamedCheckpointIndex();
+  TEST_ASSERT_EQUAL(0, cpIdx);
+  TEST_ASSERT_TRUE(engine.getSaveManager().restoreCheckpoint(
+      static_cast<size_t>(cpIdx), engine.getStoryManager(),
+      engine.getDisplayManager(), &storage));
+  TEST_ASSERT_TRUE(engine.getSaveManager().writeSaveFile(storage));
+  engine.setState(InkEngine::State::RUNNING_TEXT);
+  engine.update();
+
+  // Verify exact pre-choice state restored: choices, undimmed history, pruned future
+  TEST_ASSERT_EQUAL(InkEngine::State::WAITING_INPUT, engine.getState());
+  TEST_ASSERT_TRUE(engine.getStoryManager().runner()->has_choices());
+  TEST_ASSERT_EQUAL(beforeChoiceCount,
+                    engine.getStoryManager().runner()->num_choices());
+  TEST_ASSERT_EQUAL_STRING(
+      beforeChoice0.c_str(),
+      engine.getStoryManager().runner()->get_choice(0)->text());
+  TEST_ASSERT_EQUAL(beforeHistSize, engine.getDisplayManager().getHistorySize());
+  TEST_ASSERT_FALSE(engine.getDisplayManager().getHistory().back().isOld);
+  TEST_ASSERT_FALSE(engine.getSaveManager().hasNamedCheckpoints());
+  TEST_ASSERT_EQUAL(1, (int)engine.getSaveManager().getCheckpoints().size());
+
+  // Verify persistence across reload
+  StorySaveManager reloaded;
+  reloaded.init(savePath, hash);
+  TEST_ASSERT_TRUE(reloaded.loadSaveFile(storage, &engine.getStoryManager()));
+  TEST_ASSERT_TRUE(reloaded.hasUnnamedCheckpoint());
+
+  storage.deleteFile(patchedStory);
+  storage.deleteFile(savePath);
+  storage.deleteFile("test/scratch_autocp_on.sav.tmp");
+}
+
 void test_story_random_reseeding(void) {
   SDLStorage storage;
   StoryMetadata meta;
@@ -3577,6 +3742,9 @@ int main(int argc, char **argv) {
   RUN_TEST(test_psyphon_snapshot_and_corrupt_save_recovery);
   RUN_TEST(test_save_manager_universal_key_deduplication);
   RUN_TEST(test_save_manager_restart_clear);
+  RUN_TEST(test_save_manager_tmp_recovery);
+  RUN_TEST(test_auto_checkpoint_disabled_by_default);
+  RUN_TEST(test_auto_checkpoint_pre_choice_and_rewind);
   RUN_TEST(test_story_random_reseeding);
   RUN_TEST(test_checkpoint_tag_parsing);
   RUN_TEST(test_runtime_error_modal_and_recovery);

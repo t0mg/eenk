@@ -13,6 +13,7 @@ You can define metadata for your story by adding a block comment at the very top
   @font my-custom-font
   @cover cover.png
   @thumbnail thumb.png
+  @autocheckpoint
 */
 
 Once upon a time...
@@ -23,6 +24,7 @@ Once upon a time...
 - **@font**: The stem name of the font you want to use for the story (maximum 15 characters). See [Fonts in eenk](#fonts-in-eenk) below.
 - **@cover**: The cover image will automatically be resized to fit the device screen (480x800) for the sleep screen. Using this tag will pack the image into the `.media` sidecar inside your `.eenk` package, see [Images in eenk](#images-in-eenk) below.
 - **@thumbnail**: A separate image path to be used as a 156x156 thumbnail in the library list. If not provided, the cover image will be resized and used instead. Using this tag will also pack the image into the `.media` sidecar.
+- **@autocheckpoint**: Opts the story into automatic checkpoints before every choice. See [Automatic Checkpoints](#automatic-checkpoints-autocheckpoint) below.
 
 > Note: Metadata tags are all optional. The whole metadata header is, too: you don't have to provide it to compile an ink story for eenk.
 
@@ -134,6 +136,22 @@ Sirens echoed in the distance as the hovercraft engine roared to life...
 - Each named checkpoint is added chronologically to the Story Menu, under **`Rewind to...`**.
 - Rewinding to a chapter will remove access to subsequent ones: it's a linear chain and you snip it when you rewind.
 - There is no visual clue that a chapter has been reached, it is left to you whether or not to reveal it (for example with an explicit `Act I`, or a subtler in-game message).
+
+### Automatic Checkpoints (`@autocheckpoint`)
+
+If you want players to always be able to step back to the previous decision point (for example in gamebooks with frequent branching or sudden death endings), add `@autocheckpoint` to your story's metadata header instead of placing `# CHECKPOINT` tags manually:
+
+```ink
+/*
+  @title Dungeon of Doom
+  @author Jane Doe
+  @autocheckpoint
+*/
+```
+
+- Before every choice the player confirms, eenk automatically updates the unnamed checkpoint slot (`Rewind to last checkpoint` in the Story Menu).
+- Rewinding returns the player to the exact decision screen before that choice — including from story/death endings — and survives sleep and reboot.
+- Because automatic checkpoints share the unnamed `# CHECKPOINT` slot, each choice overwrites any manual unnamed `# CHECKPOINT`. Named chapters (`# CHECKPOINT: <Title>`) still coexist normally and are pruned if the player rewinds to an earlier choice.
 
 ## Building with eenky
 

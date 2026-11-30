@@ -56,9 +56,10 @@ bool InkEngine::loadStory(const char *path) {
     return false;
   }
 
+  _autoCheckpoint = meta.hasAutoCheckpoint();
   _displayManager.resolveAndApplyFont(meta, storyBase.c_str(),
                                       storyDir.c_str());
-  _storyManager.loadMediaSidecar((meta.flags & 1) != 0, path);
+  _storyManager.loadMediaSidecar(meta.hasMediaSidecar(), path);
 
   char saveBuf[256] = {};
   StoryMetadata::getSavePath(path, saveBuf, sizeof(saveBuf));
@@ -99,9 +100,10 @@ bool InkEngine::loadStory(const unsigned char *data, std::size_t size,
     return false;
   }
 
+  _autoCheckpoint = meta.hasAutoCheckpoint();
   _displayManager.resolveAndApplyFont(meta, storyBase.c_str(),
                                       storyDir.c_str());
-  _storyManager.loadMediaSidecar((meta.flags & 1) != 0, storyPath);
+  _storyManager.loadMediaSidecar(meta.hasMediaSidecar(), storyPath);
 
   if (storyPath && storyPath[0]) {
     char saveBuf[256] = {};
@@ -213,8 +215,21 @@ bool InkEngine::choose(size_t index) {
       }
     }
   }
+  // Auto-checkpoint (opt-in via StoryMetadata::FLAG_AUTO_CHECKPOINT):
+  // snapshot before markHistoryOld() and choose() so rewinding returns to
+  // the exact decision point with undimmed narrative and choices visible.
+  if (_autoCheckpoint && !_saveManager.getSaveFilePath().empty()) {
+    triggerCheckpoint("", /*nonFatal=*/true);
+  }
   _displayManager.markHistoryOld();
+  ink::g_ink_has_jmp_buf = true;
+  if (setjmp(ink::g_ink_jmp_buf) != 0) {
+    ink::g_ink_has_jmp_buf = false;
+    handleRuntimeError(ink::g_ink_last_error);
+    return false;
+  }
   _storyManager.runner()->choose(index);
+  ink::g_ink_has_jmp_buf = false;
   if (choiceHasCp) {
     triggerCheckpoint(choiceCpTitle);
   }
@@ -222,16 +237,21 @@ bool InkEngine::choose(size_t index) {
   return true;
 }
 
-void InkEngine::triggerCheckpoint(const std::string &checkpointTitle) {
+void InkEngine::triggerCheckpoint(const std::string &checkpointTitle,
+                                  bool nonFatal) {
+#if !defined(BOARD_HAS_PSRAM)
   // Clear font cache to maximize contiguous heap before computing and streaming
   _displayManager.clearFontCache();
+#endif
 
   size_t snapLen = _storyManager.computeSnapshotSize();
   if (snapLen == 0) {
     printf("[InkEngine] Cannot compute snapshot size for checkpoint '%s'\n",
            checkpointTitle.c_str());
-    SystemUI ui(_display);
-    ui.showMessage("Save Failed", "Memory too low to save progress.\nPlease restart the device soon.");
+    if (!nonFatal) {
+      SystemUI ui(_display);
+      ui.showMessage("Save Failed", "Memory too low to save progress.\nPlease restart the device soon.");
+    }
     return;
   }
 
@@ -248,8 +268,10 @@ void InkEngine::triggerCheckpoint(const std::string &checkpointTitle) {
   } else {
     printf("[InkEngine] Checkpoint save failed for '%s' (Low memory or storage error)\n",
            checkpointTitle.c_str());
-    SystemUI ui(_display);
-    ui.showMessage("Save Failed", "Memory too low to save progress.\nPlease restart the device soon.");
+    if (!nonFatal) {
+      SystemUI ui(_display);
+      ui.showMessage("Save Failed", "Memory too low to save progress.\nPlease restart the device soon.");
+    }
   }
 }
 

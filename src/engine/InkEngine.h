@@ -37,7 +37,8 @@ public:
     IStorage& getStorage() { return _storage; }
 
     static bool parseCheckpointTag(const char* rawTag, std::string& outTitle);
-    void triggerCheckpoint(const std::string& checkpointTitle);
+    void triggerCheckpoint(const std::string& checkpointTitle, bool nonFatal = false);
+    bool isAutoCheckpointEnabled() const { return _autoCheckpoint; }
     void handleRuntimeError(const char* errorMsg);
 
     void update();
@@ -93,6 +94,7 @@ private:
     StorySaveManager _saveManager;
 
     State _state = State::IDLE;
+    bool _autoCheckpoint = false;
     bool _shouldSleep = false;
     bool _needsRedraw = false;
     int _refreshCount = 0;

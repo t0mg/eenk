@@ -13,13 +13,20 @@ struct StoryMetadata {
     static constexpr uint16_t VERSION = 1;
     static constexpr size_t   SIZE    = 128;
 
+    static constexpr uint32_t FLAG_HAS_MEDIA_SIDECAR = 1u << 0;
+    static constexpr uint32_t FLAG_AUTO_CHECKPOINT   = 1u << 1;
+
     uint32_t magic;          // 0x6B6E6565                          offset   0
     uint16_t version;        // 1                                   offset   4
     uint16_t headerSize;     // sizeof this struct = 128            offset   6
     char     title[64];      // null-terminated UTF-8 title         offset   8
     char     author[32];     // null-terminated UTF-8 author        offset  72
     uint32_t compileTime;    // Unix timestamp                      offset 104
-    uint32_t flags;          // bit 0: has_media_sidecar            offset 108
+    uint32_t flags;          // bit 0: has_media_sidecar,           offset 108
+                             // bit 1: auto_checkpoint
+
+    bool hasMediaSidecar() const { return (flags & FLAG_HAS_MEDIA_SIDECAR) != 0; }
+    bool hasAutoCheckpoint() const { return (flags & FLAG_AUTO_CHECKPOINT) != 0; }
 
     // Font hint — repurposed from formerly-reserved[16] (offset 112–127).
     //

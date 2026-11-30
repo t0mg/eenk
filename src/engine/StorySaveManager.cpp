@@ -1,6 +1,7 @@
 #include "StorySaveManager.h"
 #include "InkDisplayManager.h"
 #include "InkStoryManager.h"
+#include <algorithm>
 #include <cstdio>
 #include <cstring>
 
@@ -184,8 +185,24 @@ bool StorySaveManager::deserializeHistory(IFileReader &reader,
 
 bool StorySaveManager::loadSaveFile(IStorage &storage,
                                     InkStoryManager *storyMgr) {
-  if (_saveFilePath.empty() || !storage.fileExists(_saveFilePath.c_str())) {
+  if (_saveFilePath.empty()) {
     return false;
+  }
+
+  std::string tmpPath = _saveFilePath + ".tmp";
+  if (!storage.fileExists(_saveFilePath.c_str())) {
+    if (storage.fileExists(tmpPath.c_str())) {
+      printf("[StorySaveManager] Recovering save file from %s\n",
+             tmpPath.c_str());
+      if (!storage.renameFile(tmpPath.c_str(), _saveFilePath.c_str())) {
+        return false;
+      }
+    } else {
+      return false;
+    }
+  } else if (storage.fileExists(tmpPath.c_str())) {
+    // Clean up orphaned .tmp left by an interrupted write before rename
+    storage.deleteFile(tmpPath.c_str());
   }
 
   _hasMainProgress = false;
@@ -481,6 +498,28 @@ bool StorySaveManager::writeSaveFile(IStorage &storage) {
   if (_saveFilePath.empty())
     return false;
 
+  auto cleanupTransient = [&](bool dropUnpersisted) {
+    for (auto &cp : _checkpoints) {
+      cp.borrowedSnapshot = nullptr;
+      cp.streamFn = nullptr;
+      if (!dropUnpersisted) {
+        cp.snapshotData.clear();
+        cp.snapshotData.shrink_to_fit();
+      }
+    }
+    if (dropUnpersisted) {
+      _checkpoints.erase(
+          std::remove_if(_checkpoints.begin(), _checkpoints.end(),
+                         [](const CheckpointEntry &cp) {
+                           return cp.snapshotData.empty() && cp.fileOffset == 0;
+                         }),
+          _checkpoints.end());
+    }
+    _borrowedMainSnapshot = nullptr;
+    _borrowedMainSnapLen = 0;
+    _mainStreamFn = nullptr;
+  };
+
   bool hasDiskCheckpoints = false;
   for (const auto &cp : _checkpoints) {
     if (cp.snapshotData.empty() && cp.fileOffset > 0 && cp.snapshotLen > 0) {
@@ -491,32 +530,34 @@ bool StorySaveManager::writeSaveFile(IStorage &storage) {
 
   std::vector<size_t> newOffsets;
 
-  if (hasDiskCheckpoints && storage.fileExists(_saveFilePath.c_str())) {
+  if (storage.fileExists(_saveFilePath.c_str())) {
     std::string tmpPath = _saveFilePath + ".tmp";
+    bool ok = false;
 
-    bool ok = storage.readStream(
-        _saveFilePath.c_str(), [&](IFileReader &oldReader) -> bool {
-          return storage.writeStream(
-              tmpPath.c_str(), [&](IFileWriter &writer) -> bool {
-                return writeSaveData(writer, &oldReader, &newOffsets);
-              });
-        });
+    if (hasDiskCheckpoints) {
+      ok = storage.readStream(
+          _saveFilePath.c_str(), [&](IFileReader &oldReader) -> bool {
+            return storage.writeStream(
+                tmpPath.c_str(), [&](IFileWriter &writer) -> bool {
+                  return writeSaveData(writer, &oldReader, &newOffsets);
+                });
+          });
+    } else {
+      ok = storage.writeStream(
+          tmpPath.c_str(), [&](IFileWriter &writer) -> bool {
+            return writeSaveData(writer, nullptr, &newOffsets);
+          });
+    }
 
     if (!ok) {
       storage.deleteFile(tmpPath.c_str());
-      for (auto &cp : _checkpoints) {
-        cp.streamFn = nullptr;
-      }
-      _mainStreamFn = nullptr;
+      cleanupTransient(true);
       return false;
     }
 
     storage.deleteFile(_saveFilePath.c_str());
     if (!storage.renameFile(tmpPath.c_str(), _saveFilePath.c_str())) {
-      for (auto &cp : _checkpoints) {
-        cp.streamFn = nullptr;
-      }
-      _mainStreamFn = nullptr;
+      cleanupTransient(true);
       return false;
     }
 
@@ -524,14 +565,8 @@ bool StorySaveManager::writeSaveFile(IStorage &storage) {
       if (i < newOffsets.size()) {
         _checkpoints[i].fileOffset = newOffsets[i];
       }
-      _checkpoints[i].borrowedSnapshot = nullptr;
-      _checkpoints[i].streamFn = nullptr;
-      _checkpoints[i].snapshotData.clear();
-      _checkpoints[i].snapshotData.shrink_to_fit();
     }
-    _borrowedMainSnapshot = nullptr;
-    _borrowedMainSnapLen = 0;
-    _mainStreamFn = nullptr;
+    cleanupTransient(false);
     return true;
   }
 
@@ -539,18 +574,16 @@ bool StorySaveManager::writeSaveFile(IStorage &storage) {
       _saveFilePath.c_str(),
       [&](IFileWriter &writer) -> bool { return writeSaveData(writer, nullptr, &newOffsets); });
 
-  for (size_t i = 0; i < _checkpoints.size(); ++i) {
-    if (ok && i < newOffsets.size()) {
-      _checkpoints[i].fileOffset = newOffsets[i];
+  if (ok) {
+    for (size_t i = 0; i < _checkpoints.size(); ++i) {
+      if (i < newOffsets.size()) {
+        _checkpoints[i].fileOffset = newOffsets[i];
+      }
     }
-    _checkpoints[i].borrowedSnapshot = nullptr;
-    _checkpoints[i].streamFn = nullptr;
-    _checkpoints[i].snapshotData.clear();
-    _checkpoints[i].snapshotData.shrink_to_fit();
+  } else {
+    storage.deleteFile(_saveFilePath.c_str());
   }
-  _borrowedMainSnapshot = nullptr;
-  _borrowedMainSnapLen = 0;
-  _mainStreamFn = nullptr;
+  cleanupTransient(!ok);
   return ok;
 }
 
@@ -831,7 +864,13 @@ void StorySaveManager::clearAll(IStorage &storage) {
   _mainSnapshot.clear();
   _mainHistory.clear();
   _checkpoints.clear();
-  if (!_saveFilePath.empty() && storage.fileExists(_saveFilePath.c_str())) {
-    storage.deleteFile(_saveFilePath.c_str());
+  if (!_saveFilePath.empty()) {
+    if (storage.fileExists(_saveFilePath.c_str())) {
+      storage.deleteFile(_saveFilePath.c_str());
+    }
+    std::string tmpPath = _saveFilePath + ".tmp";
+    if (storage.fileExists(tmpPath.c_str())) {
+      storage.deleteFile(tmpPath.c_str());
+    }
   }
 }

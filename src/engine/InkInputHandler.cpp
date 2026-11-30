@@ -3,7 +3,6 @@
 #include "InkDisplayManager.h"
 #include "InkEngine.h"
 #include "InkStoryManager.h"
-#include <choice.h>
 #include "os/AppSettings.h"
 #include "ui/QuickMenuWidget.h"
 #include "ui/SettingsView.h"
@@ -161,41 +160,12 @@ void InkInputHandler::handleCommonNavigation(
       engine.requestRedraw();
     } else if (display.getNumChoices() > 0) {
       if (!isStoryEnded) {
-        std::string choiceCpTitle;
-        bool choiceHasCp = false;
         size_t chosenIdx = static_cast<size_t>(display.getSelectedChoice());
-        if (story.runner() && chosenIdx < story.runner()->num_choices()) {
-          const auto *choice = story.runner()->get_choice(chosenIdx);
-          if (choice && choice->has_tags()) {
-            for (size_t t = 0; t < choice->num_tags(); ++t) {
-              std::string tTitle;
-              if (InkEngine::parseCheckpointTag(choice->get_tag(t), tTitle)) {
-                choiceHasCp = true;
-                choiceCpTitle = tTitle;
-                break;
-              }
-            }
-          }
-        }
-
         display.flashChoiceActivation(story, settings,
                                       display.getSelectedChoice());
-        display.markHistoryOld();
-        if (story.runner()) {
-          ink::g_ink_has_jmp_buf = true;
-          if (setjmp(ink::g_ink_jmp_buf) != 0) {
-            ink::g_ink_has_jmp_buf = false;
-            engine.handleRuntimeError(ink::g_ink_last_error);
-            return;
-          }
-          story.runner()->choose(chosenIdx);
-          ink::g_ink_has_jmp_buf = false;
+        if (engine.choose(chosenIdx)) {
+          engine.incrementRefreshCount();
         }
-        if (choiceHasCp) {
-          engine.triggerCheckpoint(choiceCpTitle);
-        }
-        engine.incrementRefreshCount();
-        engine.setState(InkEngine::State::RUNNING_TEXT);
       } else {
         showStoryMenu(engine, display, story, IDisplay, settings, frontlight,
                       batteryWidget);
