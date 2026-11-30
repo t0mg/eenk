@@ -800,9 +800,12 @@ async function downloadFile(path, filename) {
   }
 }
 
-/** Upload a .bin and optional sidecars with continuous proportional progress. */
+/**
+ * Upload a .bin and optional sidecars with continuous proportional progress.
+ * Returns true on success, false if the upload failed (the error is shown).
+ */
 async function executeUpload(binFile, binData, sidecars) {
-  if (!state.isConnected || !protocol) return;
+  if (!state.isConnected || !protocol) return false;
   try {
     let title = binFile.name ? binFile.name.replace(/\.bin$/i, '') : 'story';
     const meta = parseStoryMetadata(binData);
@@ -874,8 +877,10 @@ async function executeUpload(binFile, binData, sidecars) {
 
     await refreshFiles();
     setState({ uploadSuccess: { title } });
+    return true;
   } catch (e) {
     showError('Upload failed: ' + e.message);
+    return false;
   } finally {
     clearTransfer();
     _pendingBin = null;
@@ -892,7 +897,8 @@ async function executePreloadedUpload() {
   setState({ isPreloadUploading: true });
   try {
     const { binName, binData, sidecars, title } = state.preloadedStory;
-    await executeUpload({ name: binName }, binData, sidecars);
+    const ok = await executeUpload({ name: binName }, binData, sidecars);
+    if (!ok) return; // keep the preloaded story so the user can retry
     dismissPreloadedStory();
     setState({ uploadSuccess: { title } });
   } finally {
