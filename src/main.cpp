@@ -168,6 +168,18 @@ void setup() {
   // power off as soon as the power button is released.
   HalInit::holdPowerRails();
 
+  // Increase USB CDC buffers before Serial.begin() so serial file transfers
+  // (1024-2048 B chunks) never overflow the default 256-byte HWCDC RX queue.
+#if defined(ARDUINO_USB_MODE) && ARDUINO_USB_MODE &&                           \
+    defined(ARDUINO_USB_CDC_ON_BOOT) && ARDUINO_USB_CDC_ON_BOOT
+#if defined(BOARD_HAS_PSRAM)
+  Serial.setRxBufferSize(4096);
+  Serial.setTxBufferSize(1024);
+#else
+  Serial.setRxBufferSize(2048);
+  Serial.setTxBufferSize(512);
+#endif
+#endif
   Serial.begin(115200);
 #if defined(ARDUINO_USB_CDC_ON_BOOT) && ARDUINO_USB_CDC_ON_BOOT
   unsigned long serialStart = millis();
@@ -265,8 +277,16 @@ void setup() {
         Library *library =
             new Library(*display, *input, *batteryWidget, frontlight, settings);
       library->setNeedsFullRefresh(needsFullRefresh);
-      library->setBackgroundTask(
-          [&serialServer]() { return serialServer.poll(); });
+      library->setBackgroundTask([&serialServer, &settings]() {
+        if (serialServer.poll()) {
+          if (input) {
+            input->setAutoSleepTimeout(settings.sleepTimeoutSec);
+            input->resetActivityTimer();
+          }
+          return true;
+        }
+        return false;
+      });
       bool goToSettings = library->run();
       delete library;
       if (goToSettings) {

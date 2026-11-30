@@ -1,9 +1,11 @@
 #pragma once
 
-#ifdef PLATFORM_ESP32
+#if defined(PLATFORM_ESP32) || defined(SERIAL_FILE_SERVER_TEST_HOST)
 
+#ifdef PLATFORM_ESP32
 #include "HalTypes.h"
 #include <Arduino.h>
+#endif
 #include <cstdint>
 #include <cstddef>
 #include <functional>
@@ -30,8 +32,11 @@ private:
     void handleInfo();
 
     bool readLine(char* buf, size_t maxLen, uint32_t timeoutMs);
+    bool readExact(uint8_t* buf, size_t len, uint32_t timeoutMs);
+    void drainSerial();
     void sendLine(const char* fmt, ...);
     void sendError(const char* code, const char* detail = nullptr);
+    void getSdSpace(uint64_t& total, uint64_t& used, uint64_t& freeBytes);
 
     // Recursive mkdir helper
     bool makeDirectory(const char* path);
@@ -39,8 +44,14 @@ private:
     bool removeDirectoryRecursively(const char* path);
 
     static constexpr int CHUNK_SIZE = 4096;
+#if defined(BOARD_HAS_PSRAM)
+    static constexpr size_t MAX_UPLOAD_CHUNK = 2048;
+#else
+    static constexpr size_t MAX_UPLOAD_CHUNK = 1024;
+#endif
+    static constexpr size_t SD_WRITE_BUF_SIZE = 4096;
     static constexpr int CMD_TIMEOUT_MS = 10000;
-    static constexpr const char* PROTOCOL_VERSION = "1";
+    static constexpr const char* PROTOCOL_VERSION = "2";
     static constexpr const char* SYNC_MAGIC = "EENK_SYNC";
 };
 
@@ -49,4 +60,4 @@ private:
 // without pulling in additional headers.
 #include "eenk_version.h"
 
-#endif // PLATFORM_ESP32
+#endif // PLATFORM_ESP32 || SERIAL_FILE_SERVER_TEST_HOST

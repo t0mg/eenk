@@ -1,16 +1,36 @@
-#ifdef PLATFORM_ESP32
+#if defined(PLATFORM_ESP32) || defined(SERIAL_FILE_SERVER_TEST_HOST)
 
 #include "SerialFileServer.h"
+#ifdef PLATFORM_ESP32
 #include <rom/crc.h>
+#endif
+#include <cinttypes>
 #include <cstdio>
 #include <cstring>
 #include <cstdarg>
 #include <algorithm>
+#include <memory>
+#include <new>
 
 SerialFileServer::SerialFileServer() {
 }
 
 SerialFileServer::~SerialFileServer() {
+}
+
+void SerialFileServer::getSdSpace(uint64_t& total, uint64_t& used, uint64_t& freeBytes) {
+    total = SD_FS.totalBytes();
+    if (total == 0) {
+        total = SD_FS.cardSize();
+    }
+    used = SD_FS.usedBytes();
+    freeBytes = (total > used) ? (total - used) : 0;
+}
+
+void SerialFileServer::drainSerial() {
+    while (Serial.available()) {
+        Serial.read();
+    }
 }
 
 bool SerialFileServer::poll() {
@@ -20,14 +40,19 @@ bool SerialFileServer::poll() {
 
     char buf[128];
     if (readLine(buf, sizeof(buf), 50)) {
-        if (strcmp(buf, SYNC_MAGIC) == 0) {
-            uint64_t freeBytes = 0;
-            uint64_t total = SD_FS.totalBytes();
-            if (total == 0) total = SD_FS.cardSize();
-            if (total > 0) {
-                freeBytes = total - SD_FS.usedBytes();
-            }
-            sendLine("OK EENK %s %llu %s", PROTOCOL_VERSION, (unsigned long long)freeBytes, EENK_VERSION_STR);
+        const size_t bufLen = strlen(buf);
+        const size_t magicLen = strlen(SYNC_MAGIC);
+        const bool isSync = (bufLen >= magicLen &&
+                             strcmp(buf + (bufLen - magicLen), SYNC_MAGIC) == 0);
+        if (isSync) {
+            // Reply with OK EENK immediately BEFORE onConnect() (blocking e-ink
+            // refresh) and BEFORE any SD FAT scan so both v1 (500 ms sync
+            // timeout) and v2 clients complete handshake on the first attempt.
+            sendLine("OK EENK %s %llu %s %u",
+                     PROTOCOL_VERSION,
+                     0ULL,
+                     EENK_VERSION_STR,
+                     (unsigned)MAX_UPLOAD_CHUNK);
             if (onConnect) {
                 onConnect();
             }
@@ -37,23 +62,54 @@ bool SerialFileServer::poll() {
     }
 
     // Not sync, drain/ignore the data (it's probably debug noise from the host)
-    while (Serial.available()) {
-        Serial.read();
-    }
-    
+    drainSerial();
+
     return false;
 }
 
 void SerialFileServer::runCommandLoop() {
+#if defined(ARDUINO_USB_MODE) && ARDUINO_USB_MODE && \
+    defined(ARDUINO_USB_CDC_ON_BOOT) && ARDUINO_USB_CDC_ON_BOOT
+    // Give the host browser/Electron enough headroom for GC or UI stalls
+    // without HWCDC falsely declaring the USB link disconnected.
+    Serial.setTxTimeoutMs(1000);
+#endif
+
     char line[512];
+#if defined(ARDUINO_USB_MODE) && ARDUINO_USB_MODE && \
+    defined(ARDUINO_USB_CDC_ON_BOOT) && ARDUINO_USB_CDC_ON_BOOT
+    uint32_t unpluggedSince = 0;
+#endif
 
     while (true) {
         if (!Serial.available()) {
+#if defined(ARDUINO_USB_MODE) && ARDUINO_USB_MODE && \
+    defined(ARDUINO_USB_CDC_ON_BOOT) && ARDUINO_USB_CDC_ON_BOOT
+            if (!HWCDC::isPlugged()) {
+                if (unpluggedSince == 0) {
+                    unpluggedSince = millis();
+                } else if (millis() - unpluggedSince >= 1500) {
+                    Serial.println("[SerialFileServer] USB unplugged, exiting command mode");
+                    break;
+                }
+            } else {
+                unpluggedSince = 0;
+            }
+#endif
             delay(5);
             continue;
         }
+#if defined(ARDUINO_USB_MODE) && ARDUINO_USB_MODE && \
+    defined(ARDUINO_USB_CDC_ON_BOOT) && ARDUINO_USB_CDC_ON_BOOT
+        unpluggedSince = 0;
+#endif
 
         if (!readLine(line, sizeof(line), CMD_TIMEOUT_MS)) {
+            continue;
+        }
+
+        // Ignore stray blank lines so they cannot inject spurious ERR responses
+        if (line[0] == '\0') {
             continue;
         }
 
@@ -68,18 +124,20 @@ void SerialFileServer::runCommandLoop() {
 
         if (strcmp(cmd, "DISCONNECT") == 0) {
             sendLine("OK BYE");
+            Serial.flush();
             break;
         } else if (strcmp(cmd, "LIST") == 0 && args) {
             handleList(args);
         } else if (strcmp(cmd, "DELETE") == 0 && args) {
             handleDelete(args);
         } else if (strcmp(cmd, "UPLOAD") == 0 && args) {
-            const char* space2 = strchr(args, ' ');
-            if (space2) {
+            // Use strrchr so paths containing spaces (e.g. EPUB filenames) work
+            const char* space2 = strrchr(args, ' ');
+            if (space2 && space2 > args) {
                 char path[256];
-                size_t pathLen = space2 - args;
+                size_t pathLen = static_cast<size_t>(space2 - args);
                 if (pathLen >= sizeof(path)) pathLen = sizeof(path) - 1;
-                strncpy(path, args, pathLen);
+                memcpy(path, args, pathLen);
                 path[pathLen] = '\0';
                 uint32_t size = strtoul(space2 + 1, nullptr, 10);
                 handleUpload(path, size);
@@ -92,14 +150,27 @@ void SerialFileServer::runCommandLoop() {
             handleMkdir(args);
         } else if (strcmp(cmd, "INFO") == 0) {
             handleInfo();
+        } else if (strcmp(cmd, "ABORT") == 0) {
+            sendLine("OK ABORT");
         } else if (strcmp(cmd, "EENK_SYNC") == 0) {
-            uint32_t freeBytes = SD_FS.totalBytes() - SD_FS.usedBytes();
-            sendLine("OK %lu", (unsigned long)freeBytes);
+            // Reply with full OK EENK greeting even when already in command
+            // mode so reconnecting after an abrupt client close succeeds on
+            // the first try.
+            sendLine("OK EENK %s %llu %s %u",
+                     PROTOCOL_VERSION,
+                     0ULL,
+                     EENK_VERSION_STR,
+                     (unsigned)MAX_UPLOAD_CHUNK);
         } else {
             sendError("INVALID_CMD", cmd);
         }
     }
-    
+
+#if defined(ARDUINO_USB_MODE) && ARDUINO_USB_MODE && \
+    defined(ARDUINO_USB_CDC_ON_BOOT) && ARDUINO_USB_CDC_ON_BOOT
+    Serial.setTxTimeoutMs(100);
+#endif
+
     Serial.println("[SerialFileServer] Exited command mode");
 }
 
@@ -117,11 +188,11 @@ void SerialFileServer::handleList(const char* path) {
             break;
         }
         const char* name = entry.name();
-        
+
         // Extract base name
         const char* lastSlash = strrchr(name, '/');
         const char* baseName = lastSlash ? lastSlash + 1 : name;
-        
+
         if (baseName[0] != '.' && strcasecmp(baseName, "System Volume Information") != 0) {
             const char* type = entry.isDirectory() ? "D" : "F";
             size_t size = entry.isDirectory() ? 0 : entry.size();
@@ -138,7 +209,7 @@ void SerialFileServer::handleDelete(const char* path) {
         sendLine("ERR_NOT_FOUND File does not exist");
         return;
     }
-    
+
     File f = SD_FS.open(path);
     bool isDir = f ? f.isDirectory() : false;
     if (f) f.close();
@@ -146,7 +217,7 @@ void SerialFileServer::handleDelete(const char* path) {
     bool success = isDir ? removeDirectoryRecursively(path) : SD_FS.remove(path);
     if (success) {
         sendLine("OK DELETE");
-        
+
         // Extract stem and delete reconstructable cache
         const char* lastSlash = strrchr(path, '/');
         const char* filename = lastSlash ? lastSlash + 1 : path;
@@ -155,7 +226,7 @@ void SerialFileServer::handleDelete(const char* path) {
         stem[sizeof(stem) - 1] = '\0';
         char* dot = strrchr(stem, '.');
         if (dot) *dot = '\0';
-        
+
         char cachePath[256];
         snprintf(cachePath, sizeof(cachePath), "/.eenk_cache/%s", stem);
         if (SD_FS.exists(cachePath)) {
@@ -172,110 +243,216 @@ void SerialFileServer::handleUpload(const char* path, uint32_t totalSize) {
     strncpy(parentPath, path, sizeof(parentPath) - 1);
     parentPath[sizeof(parentPath) - 1] = '\0';
     char* lastSlash = strrchr(parentPath, '/');
-    if (lastSlash && lastSlash != parentPath) {
+    bool hasParentDir = (lastSlash && lastSlash != parentPath);
+    if (hasParentDir) {
         *lastSlash = '\0';
         makeDirectory(parentPath);
     }
 
-    // Check if card has enough space
-    if (totalSize > (SD_FS.totalBytes() - SD_FS.usedBytes())) {
+    // Check if card has enough space (guard against transient total == 0)
+    uint64_t total = 0, used = 0, freeBytes = 0;
+    getSdSpace(total, used, freeBytes);
+    if (total > 0 && static_cast<uint64_t>(totalSize) > freeBytes) {
         sendLine("ERR_NOSPACE Not enough storage space");
         return;
     }
 
-    File f = SD_FS.open(path, FILE_WRITE);
-    if (!f) {
-        sendError("IO_ERROR", "Failed to open for write");
+    // Write into a hidden temporary file in the same directory so a failed
+    // retry never corrupts or deletes an existing file.
+    char tmpPath[280];
+    if (hasParentDir) {
+        snprintf(tmpPath, sizeof(tmpPath), "%s/.eenk_upload.tmp", parentPath);
+    } else {
+        snprintf(tmpPath, sizeof(tmpPath), "/.eenk_upload.tmp");
+    }
+    if (SD_FS.exists(tmpPath)) {
+        SD_FS.remove(tmpPath);
+    }
+
+    std::unique_ptr<uint8_t[]> chunkBuf(new (std::nothrow) uint8_t[MAX_UPLOAD_CHUNK]);
+    std::unique_ptr<uint8_t[]> writeBuf(new (std::nothrow) uint8_t[SD_WRITE_BUF_SIZE]);
+    if (!chunkBuf || !writeBuf) {
+        sendError("OOM", "Failed to allocate upload buffers");
         return;
     }
+
+    File f = SD_FS.open(tmpPath, FILE_WRITE);
+    if (!f) {
+        sendError("IO_ERROR", "Failed to open temp file for write");
+        return;
+    }
+
+    auto abortTempFile = [&]() {
+        if (f) {
+            f.close();
+        }
+        SD_FS.remove(tmpPath);
+    };
+
+    size_t writeBufUsed = 0;
+    auto flushWriteBuf = [&]() -> bool {
+        if (writeBufUsed == 0) {
+            return true;
+        }
+        size_t written = f.write(writeBuf.get(), writeBufUsed);
+        if (written != writeBufUsed) {
+            return false;
+        }
+        writeBufUsed = 0;
+        return true;
+    };
 
     sendLine("OK READY");
 
     uint32_t bytesReceivedTotal = 0;
     uint32_t runningCrc = 0;
-    char line[64];
-    uint8_t buf[CHUNK_SIZE];
-    
-    uint32_t oldTimeout = Serial.getTimeout();
-    Serial.setTimeout(CMD_TIMEOUT_MS);
+    char line[96];
 
     while (bytesReceivedTotal < totalSize) {
         if (!readLine(line, sizeof(line), CMD_TIMEOUT_MS)) {
             sendError("TIMEOUT", "Waiting for CHUNK line");
-            f.close();
-            SD_FS.remove(path);
-            Serial.setTimeout(oldTimeout);
+            abortTempFile();
+            return;
+        }
+
+        if (line[0] == '\0') {
+            continue;
+        }
+
+        if (strcmp(line, "ABORT") == 0) {
+            abortTempFile();
+            sendLine("OK ABORT");
             return;
         }
 
         uint32_t chunkSize = 0;
-        if (sscanf(line, "CHUNK %u", &chunkSize) != 1) {
+        uint32_t expectedChunkCrc = 0;
+        int parsed = sscanf(line, "CHUNK %" SCNu32 " %" SCNx32, &chunkSize, &expectedChunkCrc);
+        if (parsed < 1) {
             sendError("INVALID_CMD", "Expected CHUNK <size>");
-            f.close();
-            SD_FS.remove(path);
-            Serial.setTimeout(oldTimeout);
+            abortTempFile();
             return;
         }
 
-        if (chunkSize > sizeof(buf)) {
-            sendError("INVALID_CMD", "Chunk too large");
-            f.close();
-            SD_FS.remove(path);
-            Serial.setTimeout(oldTimeout);
+        if (chunkSize == 0 || chunkSize > MAX_UPLOAD_CHUNK ||
+            chunkSize > (totalSize - bytesReceivedTotal)) {
+            sendError("INVALID_CMD", "Invalid chunk size");
+            abortTempFile();
             return;
         }
 
-        // Read raw bytes
-        size_t readCount = Serial.readBytes(buf, chunkSize);
-        if (readCount != chunkSize) {
+        // Read raw bytes without busy-spinning the CPU
+        if (!readExact(chunkBuf.get(), chunkSize, CMD_TIMEOUT_MS)) {
             sendError("TIMEOUT", "Chunk read incomplete");
-            f.close();
-            SD_FS.remove(path);
-            Serial.setTimeout(oldTimeout);
+            abortTempFile();
             return;
         }
 
-        size_t written = f.write(buf, chunkSize);
-        if (written != chunkSize) {
-            sendError("IO_ERROR", "Disk write failed");
-            f.close();
-            SD_FS.remove(path);
-            Serial.setTimeout(oldTimeout);
-            return;
+        // Protocol v2: verify per-chunk CRC32 before committing to SD.
+        // On mismatch, stay in the loop so the host can retry this chunk.
+        if (parsed >= 2) {
+            uint32_t actualChunkCrc = crc32_le(0, chunkBuf.get(), chunkSize);
+            if (actualChunkCrc != expectedChunkCrc) {
+                sendLine("ERR CHUNK_CRC %08" PRIx32 " %08" PRIx32, expectedChunkCrc, actualChunkCrc);
+                continue;
+            }
         }
 
-        runningCrc = crc32_le(runningCrc, buf, chunkSize);
+        // Coalesce writes into 4 KB sector-aligned blocks for SD reliability & speed
+        size_t offset = 0;
+        while (offset < chunkSize) {
+            size_t space = SD_WRITE_BUF_SIZE - writeBufUsed;
+            size_t toCopy = std::min(space, static_cast<size_t>(chunkSize) - offset);
+            memcpy(writeBuf.get() + writeBufUsed, chunkBuf.get() + offset, toCopy);
+            writeBufUsed += toCopy;
+            offset += toCopy;
+
+            if (writeBufUsed == SD_WRITE_BUF_SIZE) {
+                if (!flushWriteBuf()) {
+                    sendError("IO_ERROR", "Disk write failed");
+                    abortTempFile();
+                    return;
+                }
+            }
+        }
+
+        runningCrc = crc32_le(runningCrc, chunkBuf.get(), chunkSize);
         bytesReceivedTotal += chunkSize;
 
-        sendLine("OK CHUNK %u", bytesReceivedTotal);
+        sendLine("OK CHUNK %" PRIu32, bytesReceivedTotal);
     }
 
-    if (!readLine(line, sizeof(line), CMD_TIMEOUT_MS)) {
+    if (!flushWriteBuf()) {
+        sendError("IO_ERROR", "Disk write failed on flush");
+        abortTempFile();
+        return;
+    }
+
+    // Wait for END <crc_hex> (ignoring stray empty lines)
+    bool gotEndLine = false;
+    while (readLine(line, sizeof(line), CMD_TIMEOUT_MS)) {
+        if (line[0] == '\0') {
+            continue;
+        }
+        gotEndLine = true;
+        break;
+    }
+
+    if (!gotEndLine) {
         sendError("TIMEOUT", "Waiting for END");
-        f.close();
-        SD_FS.remove(path);
-        Serial.setTimeout(oldTimeout);
+        abortTempFile();
+        return;
+    }
+
+    if (strcmp(line, "ABORT") == 0) {
+        abortTempFile();
+        sendLine("OK ABORT");
         return;
     }
 
     uint32_t expectedCrc = 0;
-    if (sscanf(line, "END %x", &expectedCrc) != 1) {
+    if (sscanf(line, "END %" SCNx32, &expectedCrc) != 1) {
         sendError("INVALID_CMD", "Expected END <crc_hex>");
-        f.close();
-        SD_FS.remove(path);
-        Serial.setTimeout(oldTimeout);
+        abortTempFile();
         return;
     }
 
+    f.flush();
     f.close();
-    Serial.setTimeout(oldTimeout);
 
-    if (runningCrc == expectedCrc) {
-        sendLine("OK UPLOAD %08x", runningCrc);
-    } else {
-        sendLine("ERR CRC_MISMATCH %08x %08x", expectedCrc, runningCrc);
-        SD_FS.remove(path);
+    if (runningCrc != expectedCrc) {
+        SD_FS.remove(tmpPath);
+        sendLine("ERR CRC_MISMATCH %08" PRIx32 " %08" PRIx32, expectedCrc, runningCrc);
+        return;
     }
+
+    // Verify finalized file size on SD before committing
+    File verify = SD_FS.open(tmpPath, FILE_READ);
+    size_t actualSize = verify ? verify.size() : 0;
+    if (verify) {
+        verify.close();
+    }
+    if (actualSize != totalSize) {
+        SD_FS.remove(tmpPath);
+        sendError("IO_ERROR", "Written file size mismatch");
+        return;
+    }
+
+    // Atomically swap temp file into place
+    if (SD_FS.exists(path)) {
+        if (!SD_FS.remove(path)) {
+            SD_FS.remove(tmpPath);
+            sendError("IO_ERROR", "Failed to replace existing file");
+            return;
+        }
+    }
+    if (!SD_FS.rename(tmpPath, path)) {
+        SD_FS.remove(tmpPath);
+        sendError("IO_ERROR", "Failed to finalize uploaded file");
+        return;
+    }
+
+    sendLine("OK UPLOAD %08" PRIx32, runningCrc);
 }
 
 void SerialFileServer::handleDownload(const char* path) {
@@ -290,31 +467,46 @@ void SerialFileServer::handleDownload(const char* path) {
         return;
     }
 
-    uint32_t totalSize = f.size();
-    sendLine("OK DOWNLOAD %u", totalSize);
+    std::unique_ptr<uint8_t[]> buf(new (std::nothrow) uint8_t[CHUNK_SIZE]);
+    if (!buf) {
+        sendError("OOM", "Failed to allocate download buffer");
+        f.close();
+        return;
+    }
 
-    uint8_t buf[CHUNK_SIZE];
+    uint32_t totalSize = f.size();
+    sendLine("OK DOWNLOAD %" PRIu32, totalSize);
+
     uint32_t bytesSentTotal = 0;
     uint32_t runningCrc = 0;
 
     while (bytesSentTotal < totalSize) {
         uint32_t chunkSize = std::min((uint32_t)CHUNK_SIZE, totalSize - bytesSentTotal);
-        size_t readCount = f.read(buf, chunkSize);
+        size_t readCount = f.read(buf.get(), chunkSize);
         if (readCount != chunkSize) {
             sendError("IO_ERROR", "File read failed");
             f.close();
             return;
         }
 
-        sendLine("CHUNK %u", chunkSize);
-        Serial.write(buf, chunkSize);
+        sendLine("CHUNK %" PRIu32, chunkSize);
+        size_t sent = 0;
+        while (sent < chunkSize) {
+            size_t n = Serial.write(buf.get() + sent, chunkSize - sent);
+            if (n == 0) {
+                f.close();
+                return;
+            }
+            sent += n;
+        }
 
-        runningCrc = crc32_le(runningCrc, buf, chunkSize);
+        runningCrc = crc32_le(runningCrc, buf.get(), chunkSize);
         bytesSentTotal += chunkSize;
+        delay(1);
     }
 
     f.close();
-    sendLine("END %08x", runningCrc);
+    sendLine("END %08" PRIx32, runningCrc);
 }
 
 void SerialFileServer::handleMkdir(const char* path) {
@@ -326,24 +518,25 @@ void SerialFileServer::handleMkdir(const char* path) {
 }
 
 void SerialFileServer::handleInfo() {
-    uint64_t total = SD_FS.totalBytes();
-    if (total == 0) total = SD_FS.cardSize();
-    uint64_t used = SD_FS.usedBytes();
-    uint64_t free = total > used ? total - used : 0;
-    
+    uint64_t total = 0, used = 0, freeBytes = 0;
+    getSdSpace(total, used, freeBytes);
+
     // If total is STILL 0 but we know we're here, just fake a size so the UI doesn't think it's absent
     if (total == 0) total = 1000000000ULL;
-    
-    sendLine("OK INFO %llu %llu %llu", (unsigned long long)total, (unsigned long long)used, (unsigned long long)free);
+
+    sendLine("OK INFO %llu %llu %llu",
+             (unsigned long long)total,
+             (unsigned long long)used,
+             (unsigned long long)freeBytes);
 }
 
 bool SerialFileServer::makeDirectory(const char* path) {
     if (SD_FS.exists(path)) return true;
-    
+
     char tmp[256];
-    strncpy(tmp, path, sizeof(tmp)-1);
-    tmp[sizeof(tmp)-1] = '\0';
-    
+    strncpy(tmp, path, sizeof(tmp) - 1);
+    tmp[sizeof(tmp) - 1] = '\0';
+
     for (char* p = tmp + 1; *p; p++) {
         if (*p == '/') {
             *p = '\0';
@@ -361,25 +554,25 @@ bool SerialFileServer::removeDirectoryRecursively(const char* path) {
     if (!dir || !dir.isDirectory()) {
         return false;
     }
-    
+
     bool success = true;
     while (true) {
         File entry = dir.openNextFile();
         if (!entry) break;
-        
+
         char fullPath[256];
         const char* name = entry.name();
-        
+
         // Some ESP32 SD library versions return the full path in entry.name(), others just the basename.
         if (name[0] == '/') {
             snprintf(fullPath, sizeof(fullPath), "%s", name);
         } else {
             snprintf(fullPath, sizeof(fullPath), "%s/%s", path, name);
         }
-        
+
         bool isDir = entry.isDirectory();
         entry.close();
-        
+
         if (isDir) {
             if (!removeDirectoryRecursively(fullPath)) success = false;
         } else {
@@ -387,7 +580,7 @@ bool SerialFileServer::removeDirectoryRecursively(const char* path) {
         }
     }
     dir.close();
-    
+
     if (success) {
         return SD_FS.rmdir(path);
     }
@@ -397,15 +590,15 @@ bool SerialFileServer::removeDirectoryRecursively(const char* path) {
 bool SerialFileServer::readLine(char* buf, size_t maxLen, uint32_t timeoutMs) {
     uint32_t start = millis();
     size_t idx = 0;
-    
+
     while (millis() - start < timeoutMs) {
         if (Serial.available()) {
-            char c = Serial.read();
+            char c = static_cast<char>(Serial.read());
             if (c == '\n') {
                 buf[idx] = '\0';
                 // Strip trailing \r if present
-                if (idx > 0 && buf[idx-1] == '\r') {
-                    buf[idx-1] = '\0';
+                if (idx > 0 && buf[idx - 1] == '\r') {
+                    buf[idx - 1] = '\0';
                 }
                 return true;
             }
@@ -420,14 +613,42 @@ bool SerialFileServer::readLine(char* buf, size_t maxLen, uint32_t timeoutMs) {
     return false;
 }
 
+bool SerialFileServer::readExact(uint8_t* buf, size_t len, uint32_t timeoutMs) {
+    size_t got = 0;
+    uint32_t lastActivity = millis();
+
+    while (got < len) {
+        int avail = Serial.available();
+        if (avail > 0) {
+            size_t toRead = std::min(static_cast<size_t>(avail), len - got);
+            size_t n = Serial.read(buf + got, toRead);
+            if (n > 0) {
+                got += n;
+                lastActivity = millis();
+                continue;
+            }
+        }
+        if (millis() - lastActivity >= timeoutMs) {
+            return false;
+        }
+        delay(1);
+    }
+    return true;
+}
+
 void SerialFileServer::sendLine(const char* fmt, ...) {
     va_list args;
     va_start(args, fmt);
     char buf[256];
-    vsnprintf(buf, sizeof(buf), fmt, args);
+    int n = vsnprintf(buf, sizeof(buf) - 1, fmt, args);
     va_end(args);
-    Serial.print(buf);
-    Serial.print("\n");
+    if (n < 0) return;
+    size_t len = static_cast<size_t>(n);
+    if (len > sizeof(buf) - 2) {
+        len = sizeof(buf) - 2;
+    }
+    buf[len++] = '\n';
+    Serial.write(reinterpret_cast<const uint8_t*>(buf), len);
 }
 
 void SerialFileServer::sendError(const char* code, const char* detail) {
@@ -438,4 +659,4 @@ void SerialFileServer::sendError(const char* code, const char* detail) {
     }
 }
 
-#endif // PLATFORM_ESP32
+#endif // PLATFORM_ESP32 || SERIAL_FILE_SERVER_TEST_HOST

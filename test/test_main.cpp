@@ -3618,6 +3618,25 @@ int main(int argc, char **argv) {
   RUN_TEST(test_story_menu_no_checkpoints_x3_screenshot);
   RUN_TEST(test_rewind_to_submenu_x3_screenshot);
   RUN_TEST(test_confirm_restart_modal_x3_screenshot);
+
+  // SerialFileServer C++ protocol & storage tests (test_serial_file_server.cpp)
+  extern void test_serial_server_sync_before_onconnect_and_reconnect();
+  extern void test_serial_server_upload_v2_coalesced_writes();
+  extern void test_serial_server_upload_v1_legacy_compat();
+  extern void test_serial_server_chunk_crc_retry_recovers();
+  extern void test_serial_server_abort_and_crc_mismatch_preserve_existing_file();
+  extern void test_serial_server_disk_errors_and_space_checks();
+  extern void test_serial_server_spaces_in_path_list_download_delete();
+  extern void test_serial_server_timeout_blank_lines_and_invalid_chunk_size();
+
+  RUN_TEST(test_serial_server_sync_before_onconnect_and_reconnect);
+  RUN_TEST(test_serial_server_upload_v2_coalesced_writes);
+  RUN_TEST(test_serial_server_upload_v1_legacy_compat);
+  RUN_TEST(test_serial_server_chunk_crc_retry_recovers);
+  RUN_TEST(test_serial_server_abort_and_crc_mismatch_preserve_existing_file);
+  RUN_TEST(test_serial_server_disk_errors_and_space_checks);
+  RUN_TEST(test_serial_server_spaces_in_path_list_download_delete);
+  RUN_TEST(test_serial_server_timeout_blank_lines_and_invalid_chunk_size);
 #endif
   UNITY_END();
   return 0;

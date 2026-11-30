@@ -189,16 +189,21 @@ function render() {
 
       // Cover rendering: prioritize authentic 1-bit decoded bitmap from .media, then image URL, then placeholder
       if (preloadedStory.coverBitmap) {
-        render1BitCoverToCanvas(preloadCoverCanvas, preloadedStory.coverBitmap);
+        if (preloadCoverCanvas._lastCover !== preloadedStory.coverBitmap) {
+          render1BitCoverToCanvas(preloadCoverCanvas, preloadedStory.coverBitmap);
+          preloadCoverCanvas._lastCover = preloadedStory.coverBitmap;
+        }
         preloadCoverCanvas.style.display = 'block';
         preloadCoverImg.style.display = 'none';
         preloadCoverPlaceholder.style.display = 'none';
       } else if (preloadedStory.coverImgUrl) {
+        preloadCoverCanvas._lastCover = null;
         preloadCoverImg.src = preloadedStory.coverImgUrl;
         preloadCoverImg.style.display = 'block';
         preloadCoverCanvas.style.display = 'none';
         preloadCoverPlaceholder.style.display = 'none';
       } else {
+        preloadCoverCanvas._lastCover = null;
         preloadCoverPlaceholder.style.display = 'flex';
         preloadCoverCanvas.style.display = 'none';
         preloadCoverImg.style.display = 'none';
@@ -242,7 +247,12 @@ function render() {
     if (isConnected && state.uploadSuccess) {
       uploadSuccessCard.style.display = '';
       if (successStoryTitle) {
-        successStoryTitle.textContent = `"${state.uploadSuccess.title}" Installed!`;
+        successStoryTitle.textContent = state.uploadSuccess.heading
+          || `"${state.uploadSuccess.title}" Installed!`;
+      }
+      if (successStoryDesc) {
+        successStoryDesc.textContent = state.uploadSuccess.detail
+          || 'The story and its assets have been transferred to your device. You can disconnect now to reboot and start playing, or continue managing files.';
       }
     } else {
       uploadSuccessCard.style.display = 'none';
@@ -270,22 +280,7 @@ function render() {
   renderFileList(savesList, saves, 'save');
 
   // Transfer footer
-  if (transferState) {
-    transferFooter.classList.add('visible');
-    transferIcon.innerHTML = transferState.type === 'upload'
-      ? '<span class="material-symbols-outlined" style="vertical-align:middle;">upload</span>'
-      : '<span class="material-symbols-outlined" style="vertical-align:middle;">download</span>';
-    transferFilename.textContent = transferState.filename || '…';
-    const pct = transferState.bytesTotal > 0
-      ? Math.round((transferState.bytesTransferred / transferState.bytesTotal) * 100)
-      : 0;
-    transferBar.style.width = `${pct}%`;
-    transferPct.textContent = transferState.bytesTotal > 0
-      ? `${formatSize(transferState.bytesTransferred)} / ${formatSize(transferState.bytesTotal)}`
-      : '…';
-  } else {
-    transferFooter.classList.remove('visible');
-  }
+  renderTransferFooter(transferState);
 
   // Error
   if (error) {
@@ -293,6 +288,33 @@ function render() {
     errorText.textContent = error;
   } else {
     errorBanner.style.display = 'none';
+  }
+}
+
+let _lastProgressRenderAt = 0;
+let _lastFooterType = null;
+
+function renderTransferFooter(transferState) {
+  if (!transferFooter) return;
+  if (transferState) {
+    transferFooter.classList.add('visible');
+    if (_lastFooterType !== transferState.type) {
+      _lastFooterType = transferState.type;
+      transferIcon.innerHTML = transferState.type === 'upload'
+        ? '<span class="material-symbols-outlined" style="vertical-align:middle;">upload</span>'
+        : '<span class="material-symbols-outlined" style="vertical-align:middle;">download</span>';
+    }
+    transferFilename.textContent = transferState.filename || '…';
+    const pct = transferState.bytesTotal > 0
+      ? Math.min(100, Math.round((transferState.bytesTransferred / transferState.bytesTotal) * 100))
+      : 0;
+    transferBar.style.width = `${pct}%`;
+    transferPct.textContent = transferState.bytesTotal > 0
+      ? `${formatSize(transferState.bytesTransferred)} / ${formatSize(transferState.bytesTotal)}`
+      : '…';
+  } else {
+    _lastFooterType = null;
+    transferFooter.classList.remove('visible');
   }
 }
 
@@ -334,7 +356,24 @@ function formatSize(bytes) {
 }
 
 function setTransfer(type, filename, bytesTransferred = 0, bytesTotal = 0) {
+  _lastProgressRenderAt = Date.now();
   setState({ transferState: { type, filename, bytesTransferred, bytesTotal } });
+}
+
+/** Lightweight throttled progress update — updates only the transfer footer, avoiding full DOM/canvas re-renders per chunk. */
+function updateTransferProgress(type, filename, bytesTransferred, bytesTotal, force = false) {
+  const wasIdle = !state.transferState;
+  state.transferState = { type, filename, bytesTransferred, bytesTotal };
+  if (wasIdle) {
+    _lastProgressRenderAt = Date.now();
+    render();
+    return;
+  }
+  const now = Date.now();
+  if (force || bytesTransferred === 0 || (bytesTotal > 0 && bytesTransferred >= bytesTotal) || (now - _lastProgressRenderAt) >= 60) {
+    _lastProgressRenderAt = now;
+    renderTransferFooter(state.transferState);
+  }
 }
 
 function clearTransfer() { setState({ transferState: null }); }
@@ -481,58 +520,61 @@ function render1BitCoverToCanvas(canvas, coverObj) {
   ctx.putImageData(imgData, 0, 0);
 }
 
+/** Unpacks and validates a .eenk / .zip story package into a structured descriptor. */
+async function unpackStoryPackage(buffer, originalFileName, rawBlobUrl = null) {
+  const files = await unpackZip(buffer);
+  const binEntry = files.find(f => f.name.toLowerCase().endsWith('.bin'));
+  if (!binEntry) {
+    throw new Error('No .bin story file found inside the package.');
+  }
+
+  const meta = parseStoryMetadata(binEntry.data);
+  if (!meta) {
+    throw new Error('Installation blocked: The package does not contain a valid compiled eenk story binary.');
+  }
+
+  const sidecars = files.filter(f => f !== binEntry && (f.name.endsWith('.media') || f.name.endsWith('.epdfont')));
+  const mediaEntry = files.find(f => f.name.endsWith('.media'));
+
+  let coverBitmap = null;
+  if (mediaEntry) {
+    coverBitmap = extractMediaCover(mediaEntry.data);
+  }
+
+  let coverImgUrl = null;
+  if (!coverBitmap) {
+    const imgEntry = files.find(f => /\.(png|jpg|jpeg|webp)$/i.test(f.name));
+    if (imgEntry) {
+      const mime = imgEntry.name.endsWith('.png') ? 'image/png' : 'image/jpeg';
+      const blob = new Blob([imgEntry.data], { type: mime });
+      coverImgUrl = URL.createObjectURL(blob);
+    }
+  }
+
+  const folderName = (meta.title.toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_+|_+$/g, '') || 'story').substring(0, 32);
+
+  return {
+    title: meta.title,
+    author: meta.author,
+    compileTime: meta.compileTime,
+    fontName: meta.fontName,
+    folderName,
+    binData: binEntry.data,
+    binName: binEntry.name,
+    sidecars: sidecars.map(s => ({ name: s.name, data: s.data })),
+    coverBitmap,
+    coverImgUrl,
+    rawBlobUrl,
+    sourceFileName: originalFileName
+  };
+}
+
 /** Inspects and loads an unpacked or raw .eenk / .zip package into preloaded state */
 async function loadPreloadedStoryPackage(buffer, originalFileName, rawBlobUrl = null) {
   try {
     setInspectProgress('Unpacking and verifying story package…', 30);
-    const files = await unpackZip(buffer);
-    const binEntry = files.find(f => f.name.toLowerCase().endsWith('.bin'));
-    if (!binEntry) {
-      throw new Error('No .bin story file found inside the package.');
-    }
-
-    const meta = parseStoryMetadata(binEntry.data);
-    if (!meta) {
-      throw new Error('Installation blocked: The package does not contain a valid compiled eenk story binary.');
-    }
-
-    const sidecars = files.filter(f => f !== binEntry && (f.name.endsWith('.media') || f.name.endsWith('.epdfont')));
-    const mediaEntry = files.find(f => f.name.endsWith('.media'));
-
-    let coverBitmap = null;
-    if (mediaEntry) {
-      coverBitmap = extractMediaCover(mediaEntry.data);
-    }
-
-    let coverImgUrl = null;
-    if (!coverBitmap) {
-      const imgEntry = files.find(f => /\.(png|jpg|jpeg|webp)$/i.test(f.name));
-      if (imgEntry) {
-        const mime = imgEntry.name.endsWith('.png') ? 'image/png' : 'image/jpeg';
-        const blob = new Blob([imgEntry.data], { type: mime });
-        coverImgUrl = URL.createObjectURL(blob);
-      }
-    }
-
-    const folderName = (meta.title.toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_+|_+$/g, '') || 'story').substring(0, 32);
-
-    setState({
-      preloadedStory: {
-        title: meta.title,
-        author: meta.author,
-        compileTime: meta.compileTime,
-        fontName: meta.fontName,
-        folderName,
-        binData: binEntry.data,
-        binName: binEntry.name,
-        sidecars: sidecars.map(s => ({ name: s.name, data: s.data })),
-        coverBitmap,
-        coverImgUrl,
-        rawBlobUrl,
-        sourceFileName: originalFileName
-      }
-    });
-
+    const story = await unpackStoryPackage(buffer, originalFileName, rawBlobUrl);
+    setState({ preloadedStory: story, uploadSuccess: null, error: null });
     hideInspectProgress();
   } catch (err) {
     hideInspectProgress();
@@ -782,7 +824,7 @@ async function downloadFile(path, filename) {
   try {
     setTransfer('download', filename);
     const data = await protocol.downloadFile(path, (transferred, total) => {
-      setState({ transferState: { type: 'download', filename, bytesTransferred: transferred, bytesTotal: total } });
+      updateTransferProgress('download', filename, transferred, total);
     });
     const blob = new Blob([data]);
     const url = URL.createObjectURL(blob);
@@ -800,24 +842,52 @@ async function downloadFile(path, filename) {
   }
 }
 
-/** Upload a .bin and optional sidecars with continuous proportional progress. */
-async function executeUpload(binFile, binData, sidecars) {
-  if (!state.isConnected || !protocol) return;
+/** Verify that every uploaded file exists on the device with its exact expected byte size. */
+async function verifyUploadedFiles(dirPath, expectedItems) {
+  const remoteFiles = await protocol.listFiles(dirPath);
+  for (const item of expectedItems) {
+    const baseName = item.destPath.split('/').pop();
+    const match = remoteFiles.find(f => f.type === 'F' && f.name === baseName);
+    if (!match) {
+      throw new Error(`Verification failed: "${baseName}" is missing on device after upload.`);
+    }
+    if (match.size !== item.data.length) {
+      throw new Error(`Verification failed: "${baseName}" size mismatch (expected ${item.data.length} B, found ${match.size} B).`);
+    }
+  }
+}
+
+/** Upload a .bin and optional sidecars with continuous proportional progress and post-upload verification. */
+async function executeUpload(binFile, binData, sidecars, options = {}) {
+  const { batchMode = false, labelPrefix = '' } = options;
+  if (!state.isConnected || !protocol) {
+    return { ok: false, title: binFile?.name || 'story', error: 'Device is not connected.' };
+  }
+
+  let title = binFile.name ? binFile.name.replace(/\.bin$/i, '') : 'story';
+  const meta = parseStoryMetadata(binData);
+  if (meta && meta.title) title = meta.title;
+
+  const folderName = (title.toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_+|_+$/g, '') || 'story').substring(0, 32);
+  const storyDir = `/stories/${folderName}`;
+  const existedBefore = state.stories.some(s => s.name === folderName || s.path === storyDir);
+  let folderCreated = false;
+  let currentItem = null;
+
+  if (!batchMode) {
+    setState({ error: null, uploadSuccess: null });
+  }
+
   try {
-    let title = binFile.name ? binFile.name.replace(/\.bin$/i, '') : 'story';
-    const meta = parseStoryMetadata(binData);
-    if (meta && meta.title) title = meta.title;
-
-    const folderName = (title.toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_+|_+$/g, '') || 'story').substring(0, 32);
-
-    try { await protocol.mkdir(`/stories/${folderName}`); } catch (_) { }
+    await protocol.mkdir(storyDir);
+    folderCreated = true;
 
     // Pre-collect all batch files and resolve binary buffers
     const batch = [];
     const mainBinData = binData instanceof Uint8Array ? binData : new Uint8Array(binData);
     batch.push({
       name: binFile.name || 'story.bin',
-      destPath: `/stories/${folderName}/story.bin`,
+      destPath: `${storyDir}/story.bin`,
       data: mainBinData
     });
 
@@ -834,7 +904,7 @@ async function executeUpload(binFile, binData, sidecars) {
       const destName = sidecar.name.endsWith('.media') ? 'story.media' : sidecar.name;
       batch.push({
         name: sidecar.name,
-        destPath: `/stories/${folderName}/${destName}`,
+        destPath: `${storyDir}/${destName}`,
         data
       });
     }
@@ -844,40 +914,54 @@ async function executeUpload(binFile, binData, sidecars) {
 
     for (let i = 0; i < batch.length; i++) {
       const item = batch[i];
+      currentItem = item;
       const itemSize = item.data.length;
-      const label = batch.length > 1
+      const filePart = batch.length > 1
         ? `${item.name} (${i + 1}/${batch.length})`
         : item.name;
+      const label = labelPrefix ? `${labelPrefix}${filePart}` : filePart;
 
-      setState({
-        transferState: {
-          type: 'upload',
-          filename: label,
-          bytesTransferred: completedBytes,
-          bytesTotal: totalBatchBytes
-        }
-      });
+      updateTransferProgress('upload', label, completedBytes, totalBatchBytes, true);
 
-      await protocol.uploadFile(item.destPath, item.data, (transferred, total) => {
-        setState({
-          transferState: {
-            type: 'upload',
-            filename: label,
-            bytesTransferred: completedBytes + transferred,
-            bytesTotal: totalBatchBytes
-          }
-        });
+      await protocol.uploadFile(item.destPath, item.data, (transferred) => {
+        updateTransferProgress('upload', label, completedBytes + transferred, totalBatchBytes);
       });
 
       completedBytes += itemSize;
+      updateTransferProgress('upload', label, completedBytes, totalBatchBytes, true);
     }
 
-    await refreshFiles();
-    setState({ uploadSuccess: { title } });
+    currentItem = null;
+    updateTransferProgress('upload', `${labelPrefix}Verifying ${title}…`, totalBatchBytes, totalBatchBytes, true);
+    await verifyUploadedFiles(storyDir, batch);
+
+    if (!batchMode) {
+      await refreshFiles();
+      setState({ uploadSuccess: { title } });
+    }
+    return { ok: true, title, folderName };
   } catch (e) {
-    showError('Upload failed: ' + e.message);
+    const where = currentItem ? `${title} (${currentItem.name})` : title;
+    const detail = `${where}: ${e.message}`;
+
+    // Clean up empty or half-transferred folders for newly installed stories
+    if (!existedBefore && folderCreated && protocol?.isConnected) {
+      try {
+        await protocol.deleteFile(storyDir);
+      } catch (_) { }
+    }
+
+    if (!batchMode) {
+      showError(`Upload failed — ${detail}`);
+      if (protocol?.isConnected) {
+        try { await refreshFiles(); } catch (_) { }
+      }
+    }
+    return { ok: false, title, folderName, error: detail };
   } finally {
-    clearTransfer();
+    if (!batchMode) {
+      clearTransfer();
+    }
     _pendingBin = null;
     _pendingSidecars = [];
     sidecarPrompt.style.display = 'none';
@@ -889,13 +973,87 @@ let _isPreloadUploading = false;
 async function executePreloadedUpload() {
   if (!state.preloadedStory || _isPreloadUploading || state.transferState) return;
   _isPreloadUploading = true;
-  setState({ isPreloadUploading: true });
+  setState({ isPreloadUploading: true, error: null, uploadSuccess: null });
   try {
     const { binName, binData, sidecars, title } = state.preloadedStory;
-    await executeUpload({ name: binName }, binData, sidecars);
-    dismissPreloadedStory();
-    setState({ uploadSuccess: { title } });
+    const result = await executeUpload({ name: binName }, binData, sidecars);
+    if (result && result.ok) {
+      dismissPreloadedStory();
+      setState({ uploadSuccess: { title } });
+    }
   } finally {
+    _isPreloadUploading = false;
+    setState({ isPreloadUploading: false });
+  }
+}
+
+/** Unpacks and uploads multiple .eenk / .zip story packages sequentially with full failure reporting. */
+async function executeBatchPackages(pkgFiles) {
+  if (!pkgFiles || !pkgFiles.length || _isPreloadUploading || state.transferState) return;
+  if (!state.isConnected || !protocol) {
+    showError('Please connect your device before uploading multiple .eenk packages.');
+    return;
+  }
+
+  _isPreloadUploading = true;
+  setState({ isPreloadUploading: true, error: null, uploadSuccess: null });
+
+  const succeeded = [];
+  const failed = [];
+  const total = pkgFiles.length;
+
+  try {
+    for (let idx = 0; idx < total; idx++) {
+      const file = pkgFiles[idx];
+      const prefix = `[${idx + 1}/${total}] `;
+
+      if (!protocol || !protocol.isConnected) {
+        failed.push({ title: file.name, error: `${file.name}: Device disconnected` });
+        continue;
+      }
+
+      let pkg;
+      try {
+        updateTransferProgress('upload', `${prefix}Unpacking ${file.name}…`, 0, 1, true);
+        const buf = await file.arrayBuffer();
+        pkg = await unpackStoryPackage(buf, file.name);
+      } catch (err) {
+        failed.push({ title: file.name, error: `${file.name}: ${err.message}` });
+        continue;
+      }
+
+      const result = await executeUpload(
+        { name: pkg.binName },
+        pkg.binData,
+        pkg.sidecars,
+        { batchMode: true, labelPrefix: `${prefix}${pkg.title} — ` }
+      );
+
+      if (result.ok) {
+        succeeded.push(result.title);
+      } else {
+        failed.push({ title: result.title, error: result.error });
+      }
+    }
+
+    if (protocol?.isConnected) {
+      try { await refreshFiles(); } catch (_) { }
+    }
+
+    if (failed.length === 0) {
+      setState({
+        uploadSuccess: {
+          title: `${succeeded.length} stories`,
+          heading: `${succeeded.length} Stories Installed!`,
+          detail: `All ${succeeded.length} stories were transferred and verified on your device. You can disconnect now to reboot and start playing, or continue managing files.`
+        }
+      });
+    } else {
+      const summary = failed.map(f => f.error).join(' • ');
+      showError(`Uploaded ${succeeded.length}/${total} stories. ${failed.length} failed — ${summary}`);
+    }
+  } finally {
+    clearTransfer();
     _isPreloadUploading = false;
     setState({ isPreloadUploading: false });
   }
@@ -1126,7 +1284,7 @@ async function executeBookUpload(epubFile) {
 const LARGE_EPUB_THRESHOLD = 2 * 1024 * 1024; // 2 MB
 
 async function handleEpubSelected(epubFiles) {
-  if (!epubFiles || !epubFiles.length || !state.isConnected || !protocol) return;
+  if (!epubFiles || !epubFiles.length || !state.isConnected || !protocol || state.transferState) return;
 
   const validFiles = [];
   for (const epub of epubFiles) {
@@ -1145,8 +1303,12 @@ async function handleEpubSelected(epubFiles) {
 
   if (validFiles.length === 0) return;
 
+  clearError();
+  const succeeded = [];
+  const failed = [];
+
   try {
-    try { await protocol.mkdir('/books'); } catch (_) { }
+    await protocol.mkdir('/books');
 
     const batch = [];
     for (const epub of validFiles) {
@@ -1168,30 +1330,38 @@ async function handleEpubSelected(epubFiles) {
         ? `${item.name} (${i + 1}/${batch.length})`
         : item.name;
 
-      setState({
-        transferState: {
-          type: 'upload',
-          filename: label,
-          bytesTransferred: completedBytes,
-          bytesTotal: totalBatchBytes
-        }
-      });
+      if (!protocol?.isConnected) {
+        failed.push(`${item.name}: Device disconnected`);
+        continue;
+      }
 
-      await protocol.uploadFile(item.destPath, item.data, (transferred, total) => {
-        setState({
-          transferState: {
-            type: 'upload',
-            filename: label,
-            bytesTransferred: completedBytes + transferred,
-            bytesTotal: totalBatchBytes
-          }
+      try {
+        updateTransferProgress('upload', label, completedBytes, totalBatchBytes, true);
+
+        await protocol.uploadFile(item.destPath, item.data, (transferred) => {
+          updateTransferProgress('upload', label, completedBytes + transferred, totalBatchBytes);
         });
-      });
+
+        await verifyUploadedFiles('/books', [item]);
+        succeeded.push(item.name);
+      } catch (err) {
+        failed.push(`${item.name}: ${err.message}`);
+      }
 
       completedBytes += itemSize;
+      updateTransferProgress('upload', label, completedBytes, totalBatchBytes, true);
     }
 
-    await refreshFiles();
+    if (protocol?.isConnected) {
+      try { await refreshFiles(); } catch (_) { }
+    }
+
+    if (failed.length > 0) {
+      const prefix = batch.length > 1
+        ? `Uploaded ${succeeded.length}/${batch.length} books. ${failed.length} failed — `
+        : 'Upload failed — ';
+      showError(prefix + failed.join(' • '));
+    }
   } catch (e) {
     showError('Upload failed: ' + e.message);
   } finally {
@@ -1245,21 +1415,35 @@ async function extractDroppedFiles(e) {
   return files;
 }
 
+async function handleStoryFiles(files) {
+  if (!files || !files.length || _isPreloadUploading || state.transferState) return;
+
+  const pkgs = files.filter(f => {
+    const lower = f.name.toLowerCase();
+    return lower.endsWith('.eenk') || lower.endsWith('.zip');
+  });
+
+  if (pkgs.length > 1) {
+    await executeBatchPackages(pkgs);
+    return;
+  }
+
+  if (pkgs.length === 1) {
+    const buf = await pkgs[0].arrayBuffer();
+    await loadPreloadedStoryPackage(buf, pkgs[0].name);
+    return;
+  }
+
+  const bin = files.find(f => f.name.toLowerCase().endsWith('.bin'));
+  if (bin) await handleBinSelected(bin, files);
+  else showError("Please include a .eenk or .bin story file.");
+}
+
 // Upload input (Stories)
 uploadInput.addEventListener('change', async () => {
   const files = Array.from(uploadInput.files || []);
   uploadInput.value = '';
-
-  const pkg = files.find(f => f.name.endsWith('.eenk') || f.name.endsWith('.zip'));
-  if (pkg) {
-    const buf = await pkg.arrayBuffer();
-    await loadPreloadedStoryPackage(buf, pkg.name);
-    return;
-  }
-
-  const bin = files.find(f => f.name.endsWith('.bin'));
-  if (bin) await handleBinSelected(bin, files);
-  else if (files.length > 0) showError("Please include a .eenk or .bin story file.");
+  await handleStoryFiles(files);
 });
 
 // Upload zone click → trigger hidden input (Stories)
@@ -1274,17 +1458,7 @@ uploadZone.addEventListener('drop', async e => {
   uploadZone.classList.remove('drag-over');
 
   const files = await extractDroppedFiles(e);
-
-  const pkg = files.find(f => f.name.endsWith('.eenk') || f.name.endsWith('.zip'));
-  if (pkg) {
-    const buf = await pkg.arrayBuffer();
-    await loadPreloadedStoryPackage(buf, pkg.name);
-    return;
-  }
-
-  const bin = files.find(f => f.name.endsWith('.bin'));
-  if (bin) await handleBinSelected(bin, files);
-  else if (files.length > 0) showError("Please include a .eenk or .bin story file.");
+  await handleStoryFiles(files);
 });
 
 // Upload input (Books)
