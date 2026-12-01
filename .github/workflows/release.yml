@@ -139,14 +139,11 @@ jobs:
           path: staging/
           if-no-files-found: error
 
-  # ── 3. Build site, generate manifest, create release, deploy ───
+  # ── 3. Build site, generate manifest, create release, upload Pages artifact ──
   build-and-deploy:
-    name: Build Site & Deploy to Pages
+    name: Build Site & Create Release
     needs: [resolve-tag, build-firmware]
     runs-on: ubuntu-latest
-    environment:
-      name: github-pages
-      url:  ${{ steps.deployment.outputs.page_url }}
 
     steps:
       - name: Checkout
@@ -213,6 +210,16 @@ jobs:
         with:
           path: docs/dist/
 
+  # ── 4. Deploy to GitHub Pages (separate job avoids artifact API race) ──
+  deploy-pages:
+    name: Deploy to GitHub Pages
+    needs: build-and-deploy
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url:  ${{ steps.deployment.outputs.page_url }}
+
+    steps:
       - name: Deploy to GitHub Pages
         id: deployment
         uses: actions/deploy-pages@v4
