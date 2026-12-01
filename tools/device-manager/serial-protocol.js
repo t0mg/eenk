@@ -51,6 +51,7 @@ class EenkSerialProtocol {
         this._closing = false;
         this._closed = false;
         this._closeError = null;
+        this._lock = Promise.resolve();
         this.protocolVersion = 1;
         this.maxChunkSize = 128;
         this.firmwareVersion = '';
@@ -179,10 +180,44 @@ class EenkSerialProtocol {
     }
 
     /**
+     * Serialize top-level protocol commands so concurrent UI actions cannot
+     * interleave on the wire or trigger concurrent serial reads.
+     */
+    _exclusive(fn) {
+        const run = this._lock.then(fn, fn);
+        this._lock = run.catch(() => { });
+        return run;
+    }
+
+    /**
+     * Read lines until a protocol response (OK* / ERR*) arrives, skipping
+     * blank lines and stray firmware debug logs (e.g. e-ink refresh timing).
+     */
+    async _readProtocolLine(timeoutMs = 15000) {
+        const deadline = Date.now() + timeoutMs;
+        while (true) {
+            const remaining = Math.max(10, deadline - Date.now());
+            const line = await this._readLine(remaining);
+            if (line === '') continue;
+            if (line.startsWith('OK') || line.startsWith('ERR')) {
+                return line;
+            }
+            console.debug('[serial-protocol] Skipping device log:', line);
+            if (Date.now() >= deadline) {
+                throw new Error('Read timeout');
+            }
+        }
+    }
+
+    /**
      * Recover a clean command-loop state after a transient transfer error or timeout.
      * Works with both v2 firmware (instant ABORT) and v1 firmware (invalid cmd / timeout exit).
      */
-    async resync(timeoutMs = 12000) {
+    resync(timeoutMs = 12000) {
+        return this._exclusive(() => this._resyncUnlocked(timeoutMs));
+    }
+
+    async _resyncUnlocked(timeoutMs = 12000) {
         if (!this.port || this._closed || this._closing) {
             throw this._closeError || new Error('Serial port closed');
         }
@@ -221,60 +256,66 @@ class EenkSerialProtocol {
         throw new Error('Failed to resynchronize with device after transfer error.');
     }
 
-    async listFiles(path) {
-        await this._writeLine(`LIST ${path}`);
-        const files = [];
-        while (true) {
-            const line = await this._readLine(15000);
-            if (line === 'END') break;
-            if (line.startsWith('ERR')) throw new Error(line);
-            const parts = line.split(' ');
-            if (parts[0] === 'FILE' && parts.length >= 4) {
-                files.push({ type: parts[1], size: parseInt(parts[2], 10), name: parts.slice(3).join(' ') });
-            }
-        }
-        return files;
-    }
-
-    async deleteFile(path) {
-        await this._writeLine(`DELETE ${path}`);
-        while (true) {
-            const response = await this._readLine(30000);
-            if (response.startsWith('ERR')) throw new Error(response);
-            if (response.startsWith('OK')) return;
-        }
-    }
-
-    async uploadFile(path, data, onProgress, options = {}) {
-        const bytes = data instanceof Uint8Array ? data : new Uint8Array(data);
-        const maxRetries = options.maxRetries ?? 2;
-        const maxChunkRetries = options.maxChunkRetries ?? 3;
-        const readTimeoutMs = options.readTimeoutMs ?? 15000;
-
-        let lastErr = null;
-        for (let attempt = 0; attempt <= maxRetries; attempt++) {
-            if (attempt > 0) {
-                console.warn(`[serial-protocol] Retrying upload of ${path} (attempt ${attempt + 1}/${maxRetries + 1}) after error: ${lastErr?.message}`);
-                if (onProgress) onProgress(0, bytes.length);
-                await this.resync();
-            }
-            try {
-                await this._uploadFileOnce(path, bytes, onProgress, maxChunkRetries, readTimeoutMs);
-                return;
-            } catch (err) {
-                lastErr = err;
-                const nonRetryable = this._isNonRetryableError(err);
-                if (nonRetryable || attempt === maxRetries) {
-                    // Best-effort resync so the device does not stay stuck in handleUpload()
-                    // for any subsequent commands or manual retries.
-                    if (!this._closed && !this._closing) {
-                        try { await this.resync(3500); } catch (_) { }
-                    }
-                    throw err;
+    listFiles(path) {
+        return this._exclusive(async () => {
+            await this._writeLine(`LIST ${path}`);
+            const files = [];
+            while (true) {
+                const line = await this._readLine(15000);
+                if (line === 'END') break;
+                if (line.startsWith('ERR')) throw new Error(line);
+                const parts = line.split(' ');
+                if (parts[0] === 'FILE' && parts.length >= 4) {
+                    files.push({ type: parts[1], size: parseInt(parts[2], 10), name: parts.slice(3).join(' ') });
                 }
             }
-        }
-        throw lastErr;
+            return files;
+        });
+    }
+
+    deleteFile(path) {
+        return this._exclusive(async () => {
+            await this._writeLine(`DELETE ${path}`);
+            while (true) {
+                const response = await this._readLine(30000);
+                if (response.startsWith('ERR')) throw new Error(response);
+                if (response.startsWith('OK DELETE')) return;
+            }
+        });
+    }
+
+    uploadFile(path, data, onProgress, options = {}) {
+        return this._exclusive(async () => {
+            const bytes = data instanceof Uint8Array ? data : new Uint8Array(data);
+            const maxRetries = options.maxRetries ?? 2;
+            const maxChunkRetries = options.maxChunkRetries ?? 3;
+            const readTimeoutMs = options.readTimeoutMs ?? 15000;
+
+            let lastErr = null;
+            for (let attempt = 0; attempt <= maxRetries; attempt++) {
+                if (attempt > 0) {
+                    console.warn(`[serial-protocol] Retrying upload of ${path} (attempt ${attempt + 1}/${maxRetries + 1}) after error: ${lastErr?.message}`);
+                    if (onProgress) onProgress(0, bytes.length);
+                    await this._resyncUnlocked();
+                }
+                try {
+                    await this._uploadFileOnce(path, bytes, onProgress, maxChunkRetries, readTimeoutMs);
+                    return;
+                } catch (err) {
+                    lastErr = err;
+                    const nonRetryable = this._isNonRetryableError(err);
+                    if (nonRetryable || attempt === maxRetries) {
+                        // Best-effort resync so the device does not stay stuck in handleUpload()
+                        // for any subsequent commands or manual retries.
+                        if (!this._closed && !this._closing) {
+                            try { await this._resyncUnlocked(3500); } catch (_) { }
+                        }
+                        throw err;
+                    }
+                }
+            }
+            throw lastErr;
+        });
     }
 
     async _uploadFileOnce(path, bytes, onProgress, maxChunkRetries, readTimeoutMs = 15000) {
@@ -284,8 +325,7 @@ class EenkSerialProtocol {
         // Wait for OK READY (allow up to 15s in case SD FAT free-space scan is slow)
         let readyLine;
         while (true) {
-            readyLine = await this._readLine(readTimeoutMs);
-            if (readyLine === '') continue;
+            readyLine = await this._readProtocolLine(readTimeoutMs);
             if (readyLine.startsWith('OK READY')) break;
             if (readyLine.startsWith('ERR')) {
                 throw new Error(`Device rejected upload: ${readyLine}`);
@@ -315,7 +355,7 @@ class EenkSerialProtocol {
             let chunkAccepted = false;
             for (let retry = 0; retry <= maxChunkRetries; retry++) {
                 await this._writeBytes(frame);
-                const ack = await this._readLine(readTimeoutMs);
+                const ack = await this._readProtocolLine(readTimeoutMs);
 
                 if (useChunkCrc && ack.startsWith('ERR CHUNK_CRC')) {
                     if (retry < maxChunkRetries) {
@@ -348,7 +388,7 @@ class EenkSerialProtocol {
 
         const crcHex = toHex8(runningCrc);
         await this._writeLine(`END ${crcHex}`);
-        const finalResp = await this._readLine(readTimeoutMs);
+        const finalResp = await this._readProtocolLine(readTimeoutMs);
         if (!finalResp.startsWith('OK UPLOAD')) {
             throw new Error(`Upload finalization failed: ${finalResp}`);
         }
@@ -372,57 +412,74 @@ class EenkSerialProtocol {
         );
     }
 
-    async downloadFile(path, onProgress) {
-        await this._writeLine(`DOWNLOAD ${path}`);
-        const response = await this._readLine(15000);
-        if (response.startsWith('ERR')) throw new Error(response);
-        const parts = response.split(' ');
-        if (parts[0] !== 'OK' || parts[1] !== 'DOWNLOAD') throw new Error(`Unexpected: ${response}`);
-
-        const size = parseInt(parts[2], 10);
-        const data = new Uint8Array(size);
-        let received = 0, runningCrc = 0;
-
-        while (received < size) {
-            const line = await this._readLine(15000);
-            if (line.startsWith('ERR')) throw new Error(line);
-            if (!line.startsWith('CHUNK')) throw new Error(`Expected CHUNK, got: ${line}`);
-            const chunkSize = parseInt(line.split(' ')[1], 10);
-            const chunk = await this._readBytes(chunkSize, 15000);
-            data.set(chunk, received);
-            runningCrc = crc32_le(runningCrc, chunk);
-            received += chunkSize;
-            if (onProgress) onProgress(received, size);
-        }
-
-        const endLine = await this._readLine(15000);
-        if (!endLine.startsWith('END')) throw new Error(`Expected END, got: ${endLine}`);
-        const expectedCrc = parseInt(endLine.split(' ')[1], 16) >>> 0;
-        if ((runningCrc >>> 0) !== expectedCrc) {
-            throw new Error(`CRC mismatch: expected ${toHex8(expectedCrc)}, got ${toHex8(runningCrc)}`);
-        }
-        return data;
-    }
-
-    async getInfo() {
-        await this._writeLine('INFO');
-        while (true) {
-            const response = await this._readLine(15000);
+    downloadFile(path, onProgress) {
+        return this._exclusive(async () => {
+            await this._writeLine(`DOWNLOAD ${path}`);
+            const response = await this._readProtocolLine(15000);
             if (response.startsWith('ERR')) throw new Error(response);
             const parts = response.split(' ');
-            if (parts[0] === 'OK' && parts[1] === 'INFO' && parts.length >= 5) {
-                return { total: parseInt(parts[2], 10), used: parseInt(parts[3], 10), free: parseInt(parts[4], 10) };
+            if (parts[0] !== 'OK' || parts[1] !== 'DOWNLOAD') throw new Error(`Unexpected: ${response}`);
+
+            const size = parseInt(parts[2], 10);
+            const data = new Uint8Array(size);
+            let received = 0, runningCrc = 0;
+
+            while (received < size) {
+                let line;
+                while (true) {
+                    line = await this._readLine(15000);
+                    if (line === '') continue;
+                    if (line.startsWith('ERR')) throw new Error(line);
+                    if (line.startsWith('CHUNK ')) break;
+                    console.debug('[serial-protocol] Skipping device log:', line);
+                }
+                const chunkSize = parseInt(line.split(' ')[1], 10);
+                const chunk = await this._readBytes(chunkSize, 15000);
+                data.set(chunk, received);
+                runningCrc = crc32_le(runningCrc, chunk);
+                received += chunkSize;
+                if (onProgress) onProgress(received, size);
             }
-        }
+
+            let endLine;
+            while (true) {
+                endLine = await this._readLine(15000);
+                if (endLine === '') continue;
+                if (endLine.startsWith('ERR')) throw new Error(endLine);
+                if (endLine.startsWith('END ')) break;
+                console.debug('[serial-protocol] Skipping device log:', endLine);
+            }
+            const expectedCrc = parseInt(endLine.split(' ')[1], 16) >>> 0;
+            if ((runningCrc >>> 0) !== expectedCrc) {
+                throw new Error(`CRC mismatch: expected ${toHex8(expectedCrc)}, got ${toHex8(runningCrc)}`);
+            }
+            return data;
+        });
     }
 
-    async mkdir(path) {
-        await this._writeLine(`MKDIR ${path}`);
-        while (true) {
-            const response = await this._readLine(15000);
-            if (response.startsWith('ERR')) throw new Error(`mkdir failed: ${response}`);
-            if (response.startsWith('OK')) return;
-        }
+    getInfo() {
+        return this._exclusive(async () => {
+            await this._writeLine('INFO');
+            while (true) {
+                const response = await this._readLine(15000);
+                if (response.startsWith('ERR')) throw new Error(response);
+                const parts = response.split(' ');
+                if (parts[0] === 'OK' && parts[1] === 'INFO' && parts.length >= 5) {
+                    return { total: parseInt(parts[2], 10), used: parseInt(parts[3], 10), free: parseInt(parts[4], 10) };
+                }
+            }
+        });
+    }
+
+    mkdir(path) {
+        return this._exclusive(async () => {
+            await this._writeLine(`MKDIR ${path}`);
+            while (true) {
+                const response = await this._readLine(15000);
+                if (response.startsWith('ERR')) throw new Error(`mkdir failed: ${response}`);
+                if (response.startsWith('OK MKDIR')) return;
+            }
+        });
     }
 
     // ── Single-reader background pump & buffer helpers ───────────────────

@@ -34,9 +34,12 @@ private:
     bool readLine(char* buf, size_t maxLen, uint32_t timeoutMs);
     bool readExact(uint8_t* buf, size_t len, uint32_t timeoutMs);
     void drainSerial();
+    void ensureTxDrained();
     void sendLine(const char* fmt, ...);
     void sendError(const char* code, const char* detail = nullptr);
     void getSdSpace(uint64_t& total, uint64_t& used, uint64_t& freeBytes);
+
+    int _txBufCapacity = 0;
 
     // Recursive mkdir helper
     bool makeDirectory(const char* path);

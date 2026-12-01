@@ -3,6 +3,14 @@
 #include "SerialFileServer.h"
 #ifdef PLATFORM_ESP32
 #include <rom/crc.h>
+#if defined(ARDUINO_USB_MODE) && ARDUINO_USB_MODE && \
+    defined(ARDUINO_USB_CDC_ON_BOOT) && ARDUINO_USB_CDC_ON_BOOT && \
+    defined(SOC_USB_SERIAL_JTAG_SUPPORTED) && SOC_USB_SERIAL_JTAG_SUPPORTED
+#pragma GCC diagnostic push
+#pragma GCC diagnostic ignored "-Wvolatile"
+#include "hal/usb_serial_jtag_ll.h"
+#pragma GCC diagnostic pop
+#endif
 #endif
 #include <cinttypes>
 #include <cstdio>
@@ -499,6 +507,7 @@ void SerialFileServer::handleDownload(const char* path) {
             }
             sent += n;
         }
+        ensureTxDrained();
 
         runningCrc = crc32_le(runningCrc, buf.get(), chunkSize);
         bytesSentTotal += chunkSize;
@@ -636,6 +645,42 @@ bool SerialFileServer::readExact(uint8_t* buf, size_t len, uint32_t timeoutMs) {
     return true;
 }
 
+void SerialFileServer::ensureTxDrained() {
+#if defined(PLATFORM_ESP32) && defined(ARDUINO_USB_MODE) && ARDUINO_USB_MODE && \
+    defined(ARDUINO_USB_CDC_ON_BOOT) && ARDUINO_USB_CDC_ON_BOOT && \
+    defined(SOC_USB_SERIAL_JTAG_SUPPORTED) && SOC_USB_SERIAL_JTAG_SUPPORTED
+    if (_txBufCapacity <= 0) {
+        return;
+    }
+    // Fast path: in the common case, the HWCDC ISR drains tx_ring_buf into the
+    // USB hardware FIFO immediately (0 ms overhead).
+    if (Serial.availableForWrite() >= _txBufCapacity) {
+        return;
+    }
+    // Give an in-flight USB IN transfer up to 3 ms to complete naturally.
+    uint32_t start = millis();
+    while (millis() - start < 3) {
+        if (Serial.availableForWrite() >= _txBufCapacity) {
+            return;
+        }
+        delay(1);
+    }
+    // Work around an ESP32 HWCDC TX ring-buffer stall race: HWCDC::write()
+    // calls usb_serial_jtag_ll_txfifo_flush() before enabling SERIAL_IN_EMPTY,
+    // so a stale SERIAL_IN_EMPTY status can enter the ISR while
+    // txfifo_writable()==0 and clear the interrupt without draining
+    // tx_ring_buf. Wait until the hardware FIFO is writable, then kick it via
+    // Serial.flush() so replies are never stranded until CMD_TIMEOUT_MS.
+    if (Serial.availableForWrite() < _txBufCapacity && HWCDC::isPlugged()) {
+        uint32_t waitStart = millis();
+        while (!usb_serial_jtag_ll_txfifo_writable() && (millis() - waitStart < 5)) {
+            delay(1);
+        }
+        Serial.flush();
+    }
+#endif
+}
+
 void SerialFileServer::sendLine(const char* fmt, ...) {
     va_list args;
     va_start(args, fmt);
@@ -648,7 +693,16 @@ void SerialFileServer::sendLine(const char* fmt, ...) {
         len = sizeof(buf) - 2;
     }
     buf[len++] = '\n';
+#if defined(PLATFORM_ESP32) && defined(ARDUINO_USB_MODE) && ARDUINO_USB_MODE && \
+    defined(ARDUINO_USB_CDC_ON_BOOT) && ARDUINO_USB_CDC_ON_BOOT && \
+    defined(SOC_USB_SERIAL_JTAG_SUPPORTED) && SOC_USB_SERIAL_JTAG_SUPPORTED
+    const int availBefore = Serial.availableForWrite();
+    if (availBefore > _txBufCapacity) {
+        _txBufCapacity = availBefore;
+    }
+#endif
     Serial.write(reinterpret_cast<const uint8_t*>(buf), len);
+    ensureTxDrained();
 }
 
 void SerialFileServer::sendError(const char* code, const char* detail) {
