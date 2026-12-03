@@ -201,14 +201,15 @@ void InkInputHandler::showStoryMenu(
   Action action = optionActions[choice];
   switch (action) {
   case EXIT_TO_MENU: {
-    // Destructively extract history and clear UI caches to maximize available contiguous
-    // heap before computing snapshot size and streaming to disk. This is safe because
-    // the device is going to sleep/menu immediately after saving.
+    // Free big UI/font caches and trim old scrollback BEFORE serializing
+    // history so the serialized buffer allocates into a cleaner heap.
+    // Safe because we return to the menu immediately after saving.
+    display.clearChoices();
+    display.trimOldHistory(kHistoryTargetLines);
+    display.unloadStreamingFonts();
     std::vector<uint8_t> serializedHistory;
     StorySaveManager::serializeHistory(display.getHistory(), serializedHistory);
-    display.clearChoices();
     display.clearHistory();
-    display.unloadStreamingFonts();
 
     size_t snapLen = engine.getSnapshotSize();
     bool saved = false;

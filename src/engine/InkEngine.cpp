@@ -244,34 +244,54 @@ void InkEngine::triggerCheckpoint(const std::string &checkpointTitle,
   _displayManager.clearFontCache();
 #endif
 
-  size_t snapLen = _storyManager.computeSnapshotSize();
-  if (snapLen == 0) {
-    printf("[InkEngine] Cannot compute snapshot size for checkpoint '%s'\n",
-           checkpointTitle.c_str());
-    if (!nonFatal) {
-      SystemUI ui(_display);
-      ui.showMessage("Save Failed", "Memory too low to save progress.\nPlease restart the device soon.");
+  auto attemptSave = [&](bool isRetry) -> bool {
+    size_t snapLen = _storyManager.computeSnapshotSize();
+    if (snapLen == 0) {
+      printf("[InkEngine] Cannot compute snapshot size for checkpoint '%s'%s\n",
+             checkpointTitle.c_str(), isRetry ? " (retry)" : "");
+      return false;
     }
+
+    _saveManager.clearMainProgress();
+    // Zero-copy: borrow display history (no deque duplication). Display stays
+    // alive through writeSaveFile(), after which the checkpoint is disk-backed.
+    _saveManager.saveCheckpointBorrowed(
+        checkpointTitle, snapLen, _displayManager.getHistory(),
+        [this](IFileWriter &w) -> size_t {
+          return _storyManager.streamSnapshotTo(w);
+        });
+
+    if (_saveManager.writeSaveFile(_storage)) {
+      printf("[InkEngine] Checkpoint saved to SD: '%s' (%u bytes snapshot)%s\n",
+             checkpointTitle.c_str(), (unsigned)snapLen,
+             isRetry ? " (retry)" : "");
+      return true;
+    }
+    printf("[InkEngine] Checkpoint save failed for '%s'%s (Low memory or storage error)\n",
+           checkpointTitle.c_str(), isRetry ? " (retry)" : "");
+    return false;
+  };
+
+  if (attemptSave(false)) {
     return;
   }
 
-  _saveManager.clearMainProgress();
-  _saveManager.saveCheckpointStreaming(
-      checkpointTitle, snapLen, _displayManager.getHistory(),
-      [this](IFileWriter &w) -> size_t {
-        return _storyManager.streamSnapshotTo(w);
-      });
+  // First attempt failed: log heap diagnostics, reclaim glyph cache + old
+  // scrollback (preserving the current turn), and retry once before failing.
+#ifdef PLATFORM_ESP32
+  printf("[InkEngine] Checkpoint fail heap: free=%u largest=%u\n",
+         (unsigned)heap_caps_get_free_size(MALLOC_CAP_8BIT),
+         (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_8BIT));
+#endif
+  _displayManager.clearFontCache();
+  _displayManager.trimOldHistory(kHistoryTargetLines);
+  if (attemptSave(true)) {
+    return;
+  }
 
-  if (_saveManager.writeSaveFile(_storage)) {
-    printf("[InkEngine] Checkpoint saved to SD: '%s' (%u bytes snapshot)\n",
-           checkpointTitle.c_str(), (unsigned)snapLen);
-  } else {
-    printf("[InkEngine] Checkpoint save failed for '%s' (Low memory or storage error)\n",
-           checkpointTitle.c_str());
-    if (!nonFatal) {
-      SystemUI ui(_display);
-      ui.showMessage("Save Failed", "Memory too low to save progress.\nPlease restart the device soon.");
-    }
+  if (!nonFatal) {
+    SystemUI ui(_display);
+    ui.showMessage("Save Failed", "Memory too low to save progress.\nPlease restart the device soon.");
   }
 }
 

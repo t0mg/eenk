@@ -2528,6 +2528,188 @@ void test_auto_checkpoint_pre_choice_and_rewind(void) {
   storage.deleteFile("test/scratch_autocp_on.sav.tmp");
 }
 
+void test_checkpoint_borrowed_disk_backed(void) {
+  TestDisplay display;
+  MockInput input;
+  SDLStorage storage;
+  InkEngine engine(display, input, storage);
+
+  BootManager::setStoryPath("test/story/story.bin");
+  TEST_ASSERT_TRUE(engine.loadStory("test/story/story.bin"));
+  engine.update();
+
+  const char *savePath = "test/story/scratch_borrowed.sav";
+  storage.deleteFile(savePath);
+  storage.deleteFile("test/story/scratch_borrowed.sav.tmp");
+
+  StorySaveManager &mgr = engine.getSaveManager();
+  mgr.init(savePath, mgr.getStoryHash());
+
+  std::vector<std::string> beforeTexts;
+  for (const auto &l : engine.getDisplayManager().getHistory()) {
+    beforeTexts.push_back(l.block.getText());
+  }
+  TEST_ASSERT_TRUE(beforeTexts.size() > 0);
+
+  size_t snapLen = engine.getSnapshotSize();
+  TEST_ASSERT_TRUE(snapLen > 0);
+  mgr.saveCheckpointBorrowed(
+      "", snapLen, engine.getDisplayManager().getHistory(),
+      [&](IFileWriter &w) -> size_t {
+        return engine.getStoryManager().streamSnapshotTo(w);
+      });
+  TEST_ASSERT_TRUE(mgr.writeSaveFile(storage));
+
+  // After persist, checkpoint is disk-backed (no RAM history, no dangling borrow).
+  TEST_ASSERT_EQUAL(1, (int)mgr.getCheckpoints().size());
+  TEST_ASSERT_TRUE(mgr.getCheckpoints()[0].history.empty());
+  TEST_ASSERT_NULL(mgr.getCheckpoints()[0].borrowedHistory);
+  TEST_ASSERT_TRUE(mgr.getCheckpoints()[0].fileOffset > 0);
+
+  // Load into a fresh manager: histories stay on disk without allocating a deque.
+  StorySaveManager mgr2;
+  mgr2.init(savePath, mgr.getStoryHash());
+  TEST_ASSERT_TRUE(mgr2.loadSaveFile(storage, nullptr));
+  TEST_ASSERT_EQUAL(1, (int)mgr2.getCheckpoints().size());
+  TEST_ASSERT_TRUE(mgr2.getCheckpoints()[0].history.empty());
+
+  // Restore loads history directly from SD on demand.
+  InkStoryManager story2(storage);
+  StoryMetadata meta;
+  std::string base, dir;
+  TEST_ASSERT_TRUE(story2.loadStory("test/story/story.bin", meta, base, dir));
+  TestDisplay disp2;
+  InkDisplayManager idm2(disp2);
+  TEST_ASSERT_TRUE(mgr2.restoreCheckpoint(0, story2, idm2, &storage));
+  const auto &after = idm2.getHistory();
+  TEST_ASSERT_EQUAL(beforeTexts.size(), after.size());
+  for (size_t i = 0; i < beforeTexts.size(); ++i) {
+    TEST_ASSERT_EQUAL_STRING(beforeTexts[i].c_str(),
+                             after[i].block.getText().c_str());
+  }
+
+  storage.deleteFile(savePath);
+  storage.deleteFile("test/story/scratch_borrowed.sav.tmp");
+}
+
+void test_truncation_preserves_disk_history(void) {
+  TestDisplay display;
+  MockInput input;
+  SDLStorage storage;
+  InkEngine engine(display, input, storage);
+
+  BootManager::setStoryPath("test/story/story.bin");
+  TEST_ASSERT_TRUE(engine.loadStory("test/story/story.bin"));
+  engine.update();
+
+  const char *savePath = "test/story/scratch_trunc.sav";
+  storage.deleteFile(savePath);
+  storage.deleteFile("test/story/scratch_trunc.sav.tmp");
+
+  StorySaveManager &mgr = engine.getSaveManager();
+  mgr.init(savePath, mgr.getStoryHash());
+  const auto &hist = engine.getDisplayManager().getHistory();
+  TEST_ASSERT_TRUE(hist.size() > 0);
+
+  size_t len = 0;
+  const unsigned char *snap = engine.createSnapshot(&len);
+  TEST_ASSERT_NOT_NULL(snap);
+  // Unnamed (with history) + named milestone (no history).
+  mgr.saveCheckpoint("", snap, len, hist);
+  mgr.saveCheckpoint("Chapter 1", snap, len, hist);
+  engine.freeSnapshot();
+  TEST_ASSERT_TRUE(mgr.writeSaveFile(storage));
+
+  // Load fresh (disk-backed), rewind to unnamed (prunes Chapter 1),
+  // persist truncation — history must survive via stream-copy without RAM deque.
+  StorySaveManager mgr2;
+  mgr2.init(savePath, mgr.getStoryHash());
+  TEST_ASSERT_TRUE(mgr2.loadSaveFile(storage, nullptr));
+  TEST_ASSERT_EQUAL(2, (int)mgr2.getCheckpoints().size());
+  TEST_ASSERT_TRUE(mgr2.getCheckpoints()[0].history.empty());
+
+  InkStoryManager story2(storage);
+  StoryMetadata meta;
+  std::string base, dir;
+  TEST_ASSERT_TRUE(story2.loadStory("test/story/story.bin", meta, base, dir));
+  TestDisplay disp2;
+  InkDisplayManager idm2(disp2);
+  TEST_ASSERT_TRUE(mgr2.restoreCheckpoint(0, story2, idm2, &storage));
+  TEST_ASSERT_EQUAL(1, (int)mgr2.getCheckpoints().size());
+  TEST_ASSERT_TRUE(mgr2.writeSaveFile(storage));
+
+  // Reload and verify the unnamed checkpoint history survived truncation intact.
+  StorySaveManager mgr3;
+  mgr3.init(savePath, mgr.getStoryHash());
+  TEST_ASSERT_TRUE(mgr3.loadSaveFile(storage, nullptr));
+  TEST_ASSERT_EQUAL(1, (int)mgr3.getCheckpoints().size());
+  InkStoryManager story3(storage);
+  TEST_ASSERT_TRUE(story3.loadStory("test/story/story.bin", meta, base, dir));
+  TestDisplay disp3;
+  InkDisplayManager idm3(disp3);
+  TEST_ASSERT_TRUE(mgr3.restoreCheckpoint(0, story3, idm3, &storage));
+  TEST_ASSERT_EQUAL(hist.size(), idm3.getHistory().size());
+
+  storage.deleteFile(savePath);
+  storage.deleteFile("test/story/scratch_trunc.sav.tmp");
+}
+
+void test_save_manager_corrupt_size_caps_and_failed_write_prune(void) {
+  SDLStorage storage;
+  const char *corruptMain = "test/story/scratch_corrupt_main.sav";
+  const char *corruptTitle = "test/story/scratch_corrupt_title.sav";
+  storage.deleteFile(corruptMain);
+  storage.deleteFile(corruptTitle);
+
+  // 1. Corrupt ENK2 file claiming a 128 MiB main snapshot -> rejected cleanly
+  TEST_ASSERT_TRUE(storage.writeStream(corruptMain, [](IFileWriter &w) {
+    uint8_t data[13] = {
+        'E', 'N', 'K', '2',
+        0x11, 0x22, 0x33, 0x44, // hash
+        1,                      // hasMain = true
+        0x00, 0x00, 0x00, 0x08  // snapSize = 128 MiB (> 8 MiB cap)
+    };
+    return w.write(data, sizeof(data));
+  }));
+  StorySaveManager mgr1;
+  mgr1.init(corruptMain, 0x44332211);
+  TEST_ASSERT_FALSE(mgr1.loadSaveFile(storage, nullptr));
+
+  // 2. Corrupt ENK2 file claiming a 1000-byte checkpoint title (> 512 cap) -> stopped safely
+  TEST_ASSERT_TRUE(storage.writeStream(corruptTitle, [](IFileWriter &w) {
+    uint8_t data[13] = {
+        'E', 'N', 'K', '2',
+        0x11, 0x22, 0x33, 0x44, // hash
+        0,                      // hasMain = false
+        1, 0,                   // cpCount = 1
+        0xE8, 0x03              // titleLen = 1000 (> 512 cap)
+    };
+    return w.write(data, sizeof(data));
+  }));
+  StorySaveManager mgr2;
+  mgr2.init(corruptTitle, 0x44332211);
+  TEST_ASSERT_TRUE(mgr2.loadSaveFile(storage, nullptr));
+  TEST_ASSERT_EQUAL(0, (int)mgr2.getCheckpoints().size());
+
+  // 3. Failed streaming checkpoint write prunes unpersisted broken entry
+  const char *prunePath = "test/story/scratch_prune_fail.sav";
+  storage.deleteFile(prunePath);
+  storage.deleteFile("test/story/scratch_prune_fail.sav.tmp");
+  StorySaveManager mgr3;
+  mgr3.init(prunePath, 0x44332211);
+  std::deque<WrappedLine> emptyHist;
+  mgr3.saveCheckpointBorrowed("", 64, emptyHist, [](IFileWriter &) -> size_t {
+    return 0; // simulate stream failure
+  });
+  TEST_ASSERT_FALSE(mgr3.writeSaveFile(storage));
+  TEST_ASSERT_EQUAL(0, (int)mgr3.getCheckpoints().size());
+
+  storage.deleteFile(corruptMain);
+  storage.deleteFile(corruptTitle);
+  storage.deleteFile(prunePath);
+  storage.deleteFile("test/story/scratch_prune_fail.sav.tmp");
+}
+
 void test_sdl_storage_virtual_save_path(void) {
   SDLStorage storage;
   const char *virtualPath = "/.eenk_saves/test_sdl_virtual.sav";
@@ -4522,6 +4704,9 @@ int main(int argc, char **argv) {
   RUN_TEST(test_save_manager_tmp_recovery);
   RUN_TEST(test_auto_checkpoint_disabled_by_default);
   RUN_TEST(test_auto_checkpoint_pre_choice_and_rewind);
+  RUN_TEST(test_checkpoint_borrowed_disk_backed);
+  RUN_TEST(test_truncation_preserves_disk_history);
+  RUN_TEST(test_save_manager_corrupt_size_caps_and_failed_write_prune);
   RUN_TEST(test_sdl_storage_virtual_save_path);
   RUN_TEST(test_story_random_reseeding);
   RUN_TEST(test_checkpoint_tag_parsing);
