@@ -322,16 +322,21 @@ void InkEngine::tickRunningText() {
   int narrativeWidth = _display.getWidth() - (2 * marginX);
   int newLinesCount = 0;
 
-#if defined(BOARD_HAS_PSRAM)
-  static constexpr size_t kTargetHistoryLines = 300;
-  static constexpr size_t kHardMaxHistoryLines = 500;
-#elif defined(PLATFORM_NATIVE)
-  static constexpr size_t kTargetHistoryLines = 800;
-  static constexpr size_t kHardMaxHistoryLines = 1200;
-#else
-  static constexpr size_t kTargetHistoryLines = 50;
-  static constexpr size_t kHardMaxHistoryLines = 75;
-#endif
+  // Shared scrollback limits from InkDisplayManager.h:
+  // target = steady-state scrollback goal; hardMax = mid-turn old-eviction trigger;
+  // absoluteMax = single-turn OOM failsafe (may evict current-turn lines with warning).
+  static constexpr size_t kTargetHistoryLines = kHistoryTargetLines;
+  static constexpr size_t kHardMaxHistoryLines = kHistoryHardMaxLines;
+  static constexpr size_t kAbsoluteMaxHistoryLines = kHistoryAbsoluteMaxLines;
+
+  auto trimMidTurn = [&]() {
+    if (_displayManager.getHistorySize() > kHardMaxHistoryLines + 15) {
+      _displayManager.trimOldHistory(kTargetHistoryLines);
+    }
+    if (_displayManager.getHistorySize() > kAbsoluteMaxHistoryLines) {
+      _displayManager.trimHistory(kTargetHistoryLines, kAbsoluteMaxHistoryLines);
+    }
+  };
 
   auto pushLine = [&](const std::string &str) {
     if (str.empty()) {
@@ -353,9 +358,7 @@ void InkEngine::tickRunningText() {
       newLinesCount++;
     }
 
-    if (_displayManager.getHistorySize() > kHardMaxHistoryLines + 15) {
-      _displayManager.trimHistory(kTargetHistoryLines, kHardMaxHistoryLines);
-    }
+    trimMidTurn();
   };
 
   auto &runner = _storyManager.runner();
@@ -440,6 +443,7 @@ void InkEngine::tickRunningText() {
         wl.endOfParagraph = true;
         _displayManager.addWrappedLine(wl);
         newLinesCount++;
+        trimMidTurn();
       } else if (!s.empty()) {
         pushLine(s);
       }
@@ -450,7 +454,13 @@ void InkEngine::tickRunningText() {
     }
   }
 
-  _displayManager.trimHistory(kTargetHistoryLines, kHardMaxHistoryLines);
+  // End-of-turn: evict old lines only so the beginning of a long current turn
+  // is preserved for reading. Overflow shrinks lazily via trimScrolledAbove()
+  // as the user pages down. Absolute max stays as OOM failsafe.
+  _displayManager.trimOldHistory(kTargetHistoryLines);
+  if (_displayManager.getHistorySize() > kAbsoluteMaxHistoryLines) {
+    _displayManager.trimHistory(kTargetHistoryLines, kAbsoluteMaxHistoryLines);
+  }
 
   if (runner->has_choices()) {
     _displayManager.collectChoices(runner);

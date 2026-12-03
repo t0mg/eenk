@@ -4,7 +4,7 @@
 
 #define TAG "IMAGE_WIDGET"
 
-void ImageWidget::draw(GfxRenderer &renderer, SdFile &file, uint32_t offset, uint32_t size, int imgW, int imgH, int x, int y, int maxWidth, int maxHeight) {
+void ImageWidget::draw(GfxRenderer &renderer, SdFile &file, uint32_t offset, uint32_t size, int imgW, int imgH, int x, int y, int maxWidth, int maxHeight, int clipTop, int clipBottom) {
   if (!file) {
     printf("[%s] Invalid file object passed to draw\n", TAG);
     return;
@@ -27,27 +27,33 @@ void ImageWidget::draw(GfxRenderer &renderer, SdFile &file, uint32_t offset, uin
     return;
   }
 
-  // Clip vertical coordinates to screen boundaries
+  // Clip vertical coordinates to [clipTop, clipBottom] within screen boundaries
   const int screenH = renderer.getScreenHeight();
-  if (y >= screenH) {
-    return; // Entire image is below screen
+  if (clipTop < 0) {
+    clipTop = 0;
+  }
+  if (clipBottom < 0 || clipBottom > screenH) {
+    clipBottom = screenH;
+  }
+  if (clipTop >= clipBottom || y >= clipBottom) {
+    return; // Entire image is below clip region
   }
 
   const int fileRowBytes = (imgW + 7) / 8;
   const int drawRowBytes = (drawW + 7) / 8;
 
-  if (y < 0) {
-    int skipRows = -y;
+  if (y < clipTop) {
+    int skipRows = clipTop - y;
     if (skipRows >= drawH) {
-      return; // Entire image is above screen
+      return; // Entire image is above clip region
     }
     offset += (uint32_t)skipRows * fileRowBytes;
     drawH -= skipRows;
-    y = 0;
+    y = clipTop;
   }
 
-  if (y + drawH > screenH) {
-    drawH = screenH - y;
+  if (y + drawH > clipBottom) {
+    drawH = clipBottom - y;
   }
 
   if (drawH <= 0) {

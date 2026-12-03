@@ -1,3 +1,4 @@
+#include <algorithm>
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
@@ -2933,6 +2934,756 @@ void test_ink_display_manager_ten_choices(void) {
   TEST_ASSERT_EQUAL(0, dm.getNumChoices());
 }
 
+void test_scroll_short_turns_continuous(void) {
+  TestDisplay display(480, 800);
+  SDLStorage storage;
+  InkStoryManager story(storage);
+  StoryMetadata meta;
+  AppSettings settings = AppSettings::defaults();
+  settings.marginPx = 16;
+
+  InkDisplayManager dm(display);
+  dm.applySettings(settings);
+  dm.resolveAndApplyFont(meta, "story", "");
+
+  // 25 old (halftoned) lines from previous turns
+  for (int i = 0; i < 25; ++i) {
+    WrappedLine line;
+    line.isOld = true;
+    line.endOfParagraph = (i % 4 == 3);
+    char buf[64];
+    snprintf(buf, sizeof(buf), "Earlier scene line %02d (history).", i);
+    line.block.addRun(buf, EpdFontFamily::REGULAR);
+    dm.addWrappedLine(line);
+  }
+
+  // Short new turn: 3 new lines + 3 choices
+  for (int i = 0; i < 3; ++i) {
+    WrappedLine line;
+    line.isOld = false;
+    line.endOfParagraph = (i == 2);
+    char buf[64];
+    snprintf(buf, sizeof(buf), "Guard dialogue line %d.", i + 1);
+    line.block.addRun(buf, EpdFontFamily::REGULAR);
+    dm.addWrappedLine(line);
+  }
+
+  std::vector<std::string> choices = {
+      "Show your travel papers",
+      "Offer a silver coin",
+      "Walk away quietly"};
+  dm.setupTestChoices(choices);
+  dm.setChoicesRevealed(false);
+  dm.doAutoScroll(3, false);
+
+  // Short turn must keep continuous bottom-pinned feed (scrollY < oldLinesHeight
+  // so halftoned context appears above the new lines).
+  int oldH = dm.getOldLinesHeight();
+  int expectedBottomPinned = std::max(
+      0, dm.getNarrativeHeight() + dm.getIndicatorHeight() - dm.getAvailableHeight());
+  TEST_ASSERT_TRUE_MESSAGE(dm.getScrollY() < oldH,
+                           "Short turn should show halftoned history above new lines");
+  TEST_ASSERT_EQUAL(expectedBottomPinned, dm.getScrollY());
+  TEST_ASSERT_TRUE_MESSAGE(dm.isNarrativeEndReached(),
+                           "Short turn should reach narrative end immediately");
+
+  int refresh = 0;
+  dm.redraw(story, settings, refresh);
+  saveBMP("test/golden/test_scroll_short_turn.bmp", display.eink.getFrameBuffer(),
+          display.getWidth(), display.getHeight());
+
+  // Pressing DOWN/pageDown reveals choices while keeping the 3 new lines visible
+  dm.pageDown();
+  TEST_ASSERT_TRUE(dm.isChoicesRevealed());
+  TEST_ASSERT_TRUE(dm.isAllChoicesVisible());
+  TEST_ASSERT_TRUE(dm.isChoicesVisible());
+  TEST_ASSERT_TRUE(dm.isSelectedChoiceVisible());
+  TEST_ASSERT_TRUE_MESSAGE(dm.getScrollY() <= oldH,
+                           "Revealing choices on short turn must keep current turn visible");
+
+  dm.redraw(story, settings, refresh);
+  saveBMP("test/golden/test_scroll_short_turn_choices.bmp", display.eink.getFrameBuffer(),
+          display.getWidth(), display.getHeight());
+
+  // Scroll UP all the way to the top of history, then back DOWN to choices
+  int safety = 0;
+  while (dm.getScrollY() > 0 && safety++ < 20) {
+    int before = dm.getScrollY();
+    dm.pageUp();
+    TEST_ASSERT_TRUE_MESSAGE(dm.getScrollY() < before, "pageUp must decrease scrollY");
+  }
+  TEST_ASSERT_EQUAL(0, dm.getScrollY());
+  TEST_ASSERT_FALSE(dm.isAnyChoiceVisible());
+
+  safety = 0;
+  while (!dm.isAllChoicesVisible() && safety++ < 20) {
+    int before = dm.getScrollY();
+    dm.pageDown();
+    TEST_ASSERT_TRUE_MESSAGE(dm.getScrollY() > before, "pageDown must advance scrollY");
+  }
+  TEST_ASSERT_TRUE(dm.isAllChoicesVisible());
+}
+
+void test_scroll_long_turn_roundtrip(void) {
+  TestDisplay display(480, 800);
+  SDLStorage storage;
+  InkStoryManager story(storage);
+  StoryMetadata meta;
+  AppSettings settings = AppSettings::defaults();
+  settings.marginPx = 16;
+
+  InkDisplayManager dm(display);
+  dm.applySettings(settings);
+  dm.resolveAndApplyFont(meta, "story", "");
+
+  // 10 old lines from previous turn
+  for (int i = 0; i < 10; ++i) {
+    WrappedLine line;
+    line.isOld = true;
+    line.endOfParagraph = (i == 9);
+    char buf[64];
+    snprintf(buf, sizeof(buf), "Previous turn line %02d.", i);
+    line.block.addRun(buf, EpdFontFamily::REGULAR);
+    dm.addWrappedLine(line);
+  }
+
+  // 65 new lines (multi-page turn, ~3 screens)
+  for (int i = 0; i < 65; ++i) {
+    WrappedLine line;
+    line.isOld = false;
+    line.endOfParagraph = (i % 5 == 4);
+    char buf[64];
+    snprintf(buf, sizeof(buf), "Cavern passage line %02d.", i);
+    line.block.addRun(buf, EpdFontFamily::REGULAR);
+    dm.addWrappedLine(line);
+  }
+
+  std::vector<std::string> choices = {
+      "Descend the spiral stairs",
+      "Inspect the glowing lichen",
+      "Return to the surface"};
+  dm.setupTestChoices(choices);
+  dm.setChoicesRevealed(false);
+  dm.doAutoScroll(65, false);
+
+  int oldH = dm.getOldLinesHeight();
+  TEST_ASSERT_EQUAL_MESSAGE(oldH, dm.getScrollY(),
+                            "Multi-page turn must start cleanly at the first new line");
+  TEST_ASSERT_FALSE(dm.isNarrativeEndReached());
+
+  int refresh = 0;
+  dm.redraw(story, settings, refresh);
+  saveBMP("test/golden/test_scroll_long_page1.bmp", display.eink.getFrameBuffer(),
+          display.getWidth(), display.getHeight());
+
+  // Walk forward page-by-page verifying zero repeat and zero dropped lines
+  std::vector<int> visited;
+  visited.push_back(dm.getScrollY());
+  std::vector<int> offsets = dm.getLineStartOffsets();
+  int avail = dm.getAvailableHeight();
+  int lineH = display.renderer.getLineHeight(1);
+
+  int pageIdx = 1;
+  while (!dm.isChoicesRevealed() && pageIdx < 15) {
+    int curScroll = dm.getScrollY();
+    bool wasAtEnd = dm.isNarrativeEndReached();
+
+    // Find first line NOT fully drawn on this page
+    int expectedNext = -1;
+    if (!wasAtEnd) {
+      for (size_t i = 0; i < dm.getHistorySize(); ++i) {
+        if (offsets[i] + lineH > curScroll + avail) {
+          expectedNext = offsets[i];
+          break;
+        }
+      }
+    }
+
+    dm.pageDown();
+    if (!wasAtEnd) {
+      TEST_ASSERT_FALSE(dm.isChoicesRevealed());
+      TEST_ASSERT_EQUAL_MESSAGE(expectedNext, dm.getScrollY(),
+                                "Prose pageDown must ALWAYS land on the exact next unread line (zero repeat)");
+      visited.push_back(dm.getScrollY());
+      if (pageIdx == 1) {
+        dm.redraw(story, settings, refresh);
+        saveBMP("test/golden/test_scroll_long_page2.bmp", display.eink.getFrameBuffer(),
+                display.getWidth(), display.getHeight());
+      }
+    } else {
+      TEST_ASSERT_TRUE(dm.isChoicesRevealed());
+      if (dm.getScrollY() != curScroll) {
+        visited.push_back(dm.getScrollY());
+      }
+    }
+    pageIdx++;
+  }
+
+  TEST_ASSERT_TRUE(dm.isChoicesRevealed());
+  TEST_ASSERT_TRUE(dm.isAllChoicesVisible());
+  TEST_ASSERT_TRUE(dm.isChoicesVisible());
+  TEST_ASSERT_TRUE(visited.size() >= 3);
+
+  dm.redraw(story, settings, refresh);
+  saveBMP("test/golden/test_scroll_long_choices.bmp", display.eink.getFrameBuffer(),
+          display.getWidth(), display.getHeight());
+
+  // Exact DOWN -> UP round-trip back to Page 1 (oldH)
+  for (int i = static_cast<int>(visited.size()) - 2; i >= 0; --i) {
+    dm.pageUp();
+    TEST_ASSERT_EQUAL_MESSAGE(visited[i], dm.getScrollY(),
+                              "pageUp must return to exact previously visited page");
+  }
+  TEST_ASSERT_EQUAL(oldH, dm.getScrollY());
+
+  // One more pageUp (now pageHistory is empty) enters old halftoned history cleanly
+  dm.pageUp();
+  TEST_ASSERT_EQUAL(0, dm.getScrollY());
+
+  // Page forward again from 0 back down to choices
+  int steps = 0;
+  while (!dm.isAllChoicesVisible() && steps++ < 15) {
+    int before = dm.getScrollY();
+    dm.pageDown();
+    TEST_ASSERT_TRUE(dm.getScrollY() > before);
+  }
+  TEST_ASSERT_TRUE(dm.isAllChoicesVisible());
+
+  // Verify a full 1-page turn + 1 choice ("Begin your journey.") stays bottom-pinned
+  // (no lonely blank page) AND a short Turn 2 never scrolls backward!
+  dm.clearHistory();
+  for (int i = 0; i < 18; ++i) {
+    WrappedLine line;
+    line.isOld = false;
+    line.endOfParagraph = (i == 5 || i == 17);
+    char buf[64];
+    snprintf(buf, sizeof(buf), "Intro passage line %02d.", i);
+    line.block.addRun(buf, EpdFontFamily::REGULAR);
+    dm.addWrappedLine(line);
+  }
+  dm.setupTestChoices({"Begin your journey."});
+  dm.setChoicesRevealed(false);
+  dm.doAutoScroll(18, false);
+  TEST_ASSERT_TRUE(dm.isNarrativeEndReached());
+
+  dm.pageDown(); // Reveals single choice bottom-pinned (keeps intro context above!)
+  TEST_ASSERT_TRUE(dm.isChoicesRevealed());
+  TEST_ASSERT_TRUE(dm.isAllChoicesVisible());
+  int turn1RevealScroll = dm.getScrollY();
+  TEST_ASSERT_TRUE_MESSAGE(turn1RevealScroll < dm.getNarrativeHeight() / 2,
+                           "Revealing 1 choice after 1-page intro must stay bottom-pinned, not jump to blank page");
+
+  dm.redraw(story, settings, refresh);
+  saveBMP("test/golden/test_scroll_single_choice_no_blank.bmp",
+          display.eink.getFrameBuffer(), display.getWidth(), display.getHeight());
+
+  // Turn 2: mark old, add 3 short lines -> scrollY must move forward (>= turn1RevealScroll), NEVER backward!
+  dm.markHistoryOld();
+  for (int i = 0; i < 3; ++i) {
+    WrappedLine line;
+    line.isOld = false;
+    line.endOfParagraph = (i == 2);
+    char buf[64];
+    snprintf(buf, sizeof(buf), "Your stats are rolled: line %d.", i + 1);
+    line.block.addRun(buf, EpdFontFamily::REGULAR);
+    dm.addWrappedLine(line);
+  }
+  dm.setupTestChoices({"Keep stats", "Reroll stats"});
+  dm.setChoicesRevealed(false);
+  dm.doAutoScroll(3, false);
+  TEST_ASSERT_TRUE_MESSAGE(dm.getScrollY() >= turn1RevealScroll,
+                           "Short Turn 2 must scroll monotonically forward, never backward");
+
+  // Verify a 1.5-page prose turn (e.g. 26 lines): Page 2 MUST start at the exact
+  // next unread line after Page 1's bottom line (zero repeat!), reveal choices
+  // cleanly in-place below the prose, and a short next turn appends in-place
+  // without scrolling backward.
+  dm.clearHistory();
+  for (int i = 0; i < 26; ++i) {
+    WrappedLine line;
+    line.isOld = false;
+    line.endOfParagraph = (i == 10 || i == 20 || i == 25);
+    char buf[64];
+    snprintf(buf, sizeof(buf), "Prose continuity line %02d.", i);
+    line.block.addRun(buf, EpdFontFamily::REGULAR);
+    dm.addWrappedLine(line);
+  }
+  dm.setupTestChoices({"Use Sixth Sense", "Take the right path", "Follow the left track"});
+  dm.setChoicesRevealed(false);
+  dm.doAutoScroll(26, false);
+  TEST_ASSERT_EQUAL(0, dm.getScrollY());
+  TEST_ASSERT_FALSE(dm.isNarrativeEndReached());
+
+  std::vector<int> pOffsets = dm.getLineStartOffsets();
+  int expectedPage2Top = -1;
+  for (size_t i = 0; i < dm.getHistorySize(); ++i) {
+    if (pOffsets[i] + lineH > avail) {
+      expectedPage2Top = pOffsets[i];
+      break;
+    }
+  }
+  TEST_ASSERT_TRUE(expectedPage2Top > 0);
+
+  dm.pageDown();
+  TEST_ASSERT_EQUAL_MESSAGE(expectedPage2Top, dm.getScrollY(),
+                            "1.5-page prose turn Page 2 must start at the exact next unread line");
+  TEST_ASSERT_TRUE(dm.isNarrativeEndReached());
+
+  // Choices fit below the remaining lines on Page 2 -> reveal in-place (zero jump)
+  dm.pageDown();
+  TEST_ASSERT_TRUE(dm.isChoicesRevealed());
+  TEST_ASSERT_TRUE(dm.isAllChoicesVisible());
+  TEST_ASSERT_EQUAL_MESSAGE(expectedPage2Top, dm.getScrollY(),
+                            "Choices fitting on short final prose page must reveal in-place");
+
+  // Short Turn 2 following that short final prose page must NEVER scroll backward
+  dm.markHistoryOld();
+  for (int i = 0; i < 3; ++i) {
+    WrappedLine line;
+    line.isOld = false;
+    line.endOfParagraph = (i == 2);
+    char buf[64];
+    snprintf(buf, sizeof(buf), "Follow-up short turn line %d.", i + 1);
+    line.block.addRun(buf, EpdFontFamily::REGULAR);
+    dm.addWrappedLine(line);
+  }
+  dm.setupTestChoices({"Continue"});
+  dm.setChoicesRevealed(false);
+  dm.doAutoScroll(3, false);
+  TEST_ASSERT_TRUE_MESSAGE(dm.getScrollY() >= expectedPage2Top,
+                           "Short Turn 2 after short final prose page must never scroll backward");
+}
+
+void test_scroll_image_partial_and_full_snap(void) {
+  TestDisplay display(480, 800);
+  SDLStorage storage;
+  InkStoryManager story(storage);
+  StoryMetadata meta;
+  AppSettings settings = AppSettings::defaults();
+  settings.marginPx = 16;
+
+  InkDisplayManager dm(display);
+  dm.applySettings(settings);
+  dm.resolveAndApplyFont(meta, "story", "");
+
+  // 6 lines before image (~220px), then a 600px image (fits on 768px viewport),
+  // then 12 lines after image + 3 choices.
+  for (int i = 0; i < 6; ++i) {
+    WrappedLine line;
+    line.isOld = false;
+    line.endOfParagraph = (i == 5);
+    char buf[64];
+    snprintf(buf, sizeof(buf), "Before illustration line %d.", i + 1);
+    line.block.addRun(buf, EpdFontFamily::REGULAR);
+    dm.addWrappedLine(line);
+  }
+  WrappedLine img;
+  img.isImage = true;
+  img.imagePath = "wizard.bin";
+  img.imageHeight = 600;
+  img.endOfParagraph = true;
+  dm.addWrappedLine(img);
+
+  for (int i = 0; i < 12; ++i) {
+    WrappedLine line;
+    line.isOld = false;
+    line.endOfParagraph = (i == 11);
+    char buf[64];
+    snprintf(buf, sizeof(buf), "After illustration line %02d.", i + 1);
+    line.block.addRun(buf, EpdFontFamily::REGULAR);
+    dm.addWrappedLine(line);
+  }
+
+  dm.setupTestChoices({"Shout a warning", "Attack the Giak", "Run back"});
+  dm.setChoicesRevealed(false);
+  dm.doAutoScroll(19, false);
+
+  std::vector<int> offsets = dm.getLineStartOffsets();
+  int imgTop = offsets[6];
+  int imgBottom = imgTop + 600;
+  int avail = dm.getAvailableHeight();
+
+  // Page 1: starts at 0; top portion of image is visible (not empty white void)
+  TEST_ASSERT_EQUAL(0, dm.getScrollY());
+  TEST_ASSERT_TRUE(imgTop < avail && imgBottom > avail);
+
+  int refresh = 0;
+  dm.redraw(story, settings, refresh);
+  saveBMP("test/golden/test_scroll_image_page1.bmp", display.eink.getFrameBuffer(),
+          display.getWidth(), display.getHeight());
+
+  // Page 2: pageDown MUST snap the image to top so 100% of the image is visible uncropped!
+  dm.pageDown();
+  TEST_ASSERT_EQUAL_MESSAGE(imgTop, dm.getScrollY(),
+                            "pageDown must snap bottom-clipped image to viewport top");
+  TEST_ASSERT_TRUE_MESSAGE(dm.getScrollY() <= imgTop && imgBottom <= dm.getScrollY() + avail,
+                           "Entire image must be visible uncropped on Page 2");
+
+  dm.redraw(story, settings, refresh);
+  saveBMP("test/golden/test_scroll_image_page2_full.bmp", display.eink.getFrameBuffer(),
+          display.getWidth(), display.getHeight());
+
+  // Page UP returns cleanly to Page 1 (0)
+  dm.pageUp();
+  TEST_ASSERT_EQUAL(0, dm.getScrollY());
+
+  // Also test image directly before choices (no post-image text):
+  // pageDown still guarantees a step where 100% of the image is visible uncropped.
+  dm.clearHistory();
+  for (int i = 0; i < 6; ++i) {
+    WrappedLine line;
+    line.isOld = false;
+    line.endOfParagraph = (i == 5);
+    char buf[64];
+    snprintf(buf, sizeof(buf), "Lead-in line %d before plate.", i + 1);
+    line.block.addRun(buf, EpdFontFamily::REGULAR);
+    dm.addWrappedLine(line);
+  }
+  dm.addWrappedLine(img);
+  dm.setupTestChoices({"Shout a warning", "Attack the Giak", "Run back"});
+  dm.setChoicesRevealed(false);
+  dm.doAutoScroll(7, false);
+
+  offsets = dm.getLineStartOffsets();
+  imgTop = offsets[6];
+  imgBottom = imgTop + 600;
+
+  TEST_ASSERT_EQUAL(0, dm.getScrollY());
+  TEST_ASSERT_FALSE(dm.isNarrativeEndReached());
+
+  dm.pageDown();
+  TEST_ASSERT_FALSE(dm.isChoicesRevealed());
+  TEST_ASSERT_TRUE_MESSAGE(dm.getScrollY() <= imgTop && imgBottom <= dm.getScrollY() + avail,
+                           "Image right before choices must still get a 100% uncropped view");
+  TEST_ASSERT_TRUE(dm.isNarrativeEndReached());
+
+  // Next pageDown reveals choices cleanly bottom-pinned (no blank screen)
+  dm.pageDown();
+  TEST_ASSERT_TRUE(dm.isChoicesRevealed());
+  TEST_ASSERT_TRUE(dm.isAllChoicesVisible());
+  int expectedImgChoicesScroll = std::max(
+      0, dm.getNarrativeHeight() + dm.getChoicesHeight() - avail);
+  TEST_ASSERT_EQUAL(expectedImgChoicesScroll, dm.getScrollY());
+}
+
+void test_offscreen_choice_navigation_and_confirm(void) {
+  TestDisplay display(480, 800);
+  QueueMockInput input;
+  SDLStorage storage;
+  InkEngine engine(display, input, storage);
+
+  AppSettings settings = AppSettings::defaults();
+  settings.marginPx = 16;
+  settings.touchChoicesEnabled = false;
+  settings.touchScrollEnabled = true;
+  engine.applySettings(settings);
+
+  StoryMetadata meta;
+  InkDisplayManager &dm = engine.getDisplayManager();
+  dm.resolveAndApplyFont(meta, "story", "");
+
+  for (int i = 0; i < 65; ++i) {
+    WrappedLine line;
+    line.isOld = (i < 20);
+    char buf[64];
+    snprintf(buf, sizeof(buf), "Story line %02d for navigation test.", i);
+    line.block.addRun(buf, EpdFontFamily::REGULAR);
+    dm.addWrappedLine(line);
+  }
+
+  std::vector<std::string> choices = {"Choice A", "Choice B", "Choice C"};
+  dm.setupTestChoices(choices);
+  dm.setChoicesRevealed(true);
+  dm.updateMaxScrollY();
+  dm.scrollToChoices();
+  engine.setState(InkEngine::State::WAITING_INPUT);
+
+  TEST_ASSERT_TRUE(dm.isAnyChoiceVisible());
+  TEST_ASSERT_TRUE(dm.isSelectedChoiceVisible());
+  TEST_ASSERT_EQUAL(0, dm.getSelectedChoice());
+
+  // Scroll up to top of document so choices are completely off-screen
+  dm.setScrollY(0);
+  TEST_ASSERT_FALSE(dm.isAnyChoiceVisible());
+  TEST_ASSERT_FALSE(dm.isSelectedChoiceVisible());
+
+  // DOWN while choices are off-screen must page DOWN gradually (not jump to choices or change selection)
+  input.push(ButtonEvent::DOWN);
+  engine.update();
+  TEST_ASSERT_TRUE_MESSAGE(dm.getScrollY() > 0, "DOWN should page down gradually");
+  TEST_ASSERT_FALSE_MESSAGE(dm.isAnyChoiceVisible(), "One DOWN page from top should still be in narrative");
+  TEST_ASSERT_EQUAL(0, dm.getSelectedChoice());
+
+  // UP while choices are off-screen must page UP (back to 0)
+  input.push(ButtonEvent::UP);
+  engine.update();
+  TEST_ASSERT_EQUAL(0, dm.getScrollY());
+  TEST_ASSERT_EQUAL(0, dm.getSelectedChoice());
+
+  // CONFIRM while choices are off-screen must jump straight back to choices WITHOUT activating
+  input.push(ButtonEvent::CONFIRM);
+  engine.update();
+  TEST_ASSERT_TRUE_MESSAGE(dm.isSelectedChoiceVisible(),
+                           "CONFIRM off-screen must jump back to the choice list");
+  TEST_ASSERT_TRUE(dm.isAnyChoiceVisible());
+  TEST_ASSERT_EQUAL_MESSAGE(InkEngine::State::WAITING_INPUT, engine.getState(),
+                            "CONFIRM off-screen must NOT activate the choice");
+  TEST_ASSERT_EQUAL(0, dm.getSelectedChoice());
+
+  // Now test extra-long touch choice list where Choice 10 is selected,
+  // user swipes up so Choice 0 is visible (isAnyChoiceVisible == true)
+  // while Choice 10 is off-screen (isSelectedChoiceVisible == false):
+  // CONFIRM must scroll Choice 10 into view WITHOUT activating it!
+  settings.touchChoicesEnabled = true;
+  engine.applySettings(settings);
+  std::vector<std::string> manyChoices;
+  for (int i = 0; i < 14; ++i) {
+    char buf[48];
+    snprintf(buf, sizeof(buf), "Tall touch choice #%02d", i);
+    manyChoices.push_back(buf);
+  }
+  dm.setupTestChoices(manyChoices);
+  dm.setChoicesRevealed(true);
+  dm.updateMaxScrollY();
+  dm.setSelectedChoice(12);
+  dm.scrollToChoices();
+  TEST_ASSERT_TRUE(dm.isSelectedChoiceVisible());
+
+  // Scroll up to top of choices (Choice 0 visible, Choice 12 off bottom)
+  dm.setScrollY(dm.getNarrativeHeight());
+  TEST_ASSERT_TRUE(dm.isAnyChoiceVisible());
+  TEST_ASSERT_FALSE(dm.isSelectedChoiceVisible());
+
+  input.push(ButtonEvent::CONFIRM);
+  engine.update();
+  TEST_ASSERT_TRUE_MESSAGE(dm.isSelectedChoiceVisible(),
+                           "CONFIRM must bring off-screen selected choice into view");
+  TEST_ASSERT_EQUAL_MESSAGE(InkEngine::State::WAITING_INPUT, engine.getState(),
+                            "CONFIRM must NOT activate off-screen selected choice");
+}
+
+void test_scroll_extra_long_choices(void) {
+  TestDisplay display(480, 800);
+  SDLStorage storage;
+  InkStoryManager story(storage);
+  StoryMetadata meta;
+  AppSettings settings = AppSettings::defaults();
+  settings.marginPx = 16;
+  settings.touchChoicesEnabled = true;
+  settings.touchScrollEnabled = true;
+
+  InkDisplayManager dm(display);
+  dm.applySettings(settings);
+  dm.resolveAndApplyFont(meta, "story", "");
+
+  for (int i = 0; i < 18; ++i) {
+    WrappedLine line;
+    line.isOld = false;
+    char buf[64];
+    snprintf(buf, sizeof(buf), "Narrative before tall choice list line %02d.", i);
+    line.block.addRun(buf, EpdFontFamily::REGULAR);
+    dm.addWrappedLine(line);
+  }
+
+  std::vector<std::string> choices;
+  for (int i = 0; i < 14; ++i) {
+    char buf[96];
+    if (i % 3 == 0) {
+      snprintf(buf, sizeof(buf),
+               "Option %02d: A much longer multi-line choice description that wraps cleanly across lines",
+               i + 1);
+    } else {
+      snprintf(buf, sizeof(buf), "Option %02d: Inspect item %d", i + 1, i + 1);
+    }
+    choices.push_back(buf);
+  }
+
+  dm.setupTestChoices(choices);
+  dm.setChoicesRevealed(false);
+  dm.doAutoScroll(18, false);
+  dm.revealChoices();
+
+  // Tall choice list must open at narrativeEnd with Choice 0 visible at the top
+  // and down-triangle indicator active (!isChoicesVisible)
+  TEST_ASSERT_EQUAL(dm.getNarrativeHeight(), dm.getScrollY());
+  TEST_ASSERT_TRUE(dm.isSelectedChoiceVisible());
+  TEST_ASSERT_FALSE(dm.isAllChoicesVisible());
+  TEST_ASSERT_FALSE(dm.isChoicesVisible());
+
+  int refresh = 0;
+  dm.redraw(story, settings, refresh);
+  saveBMP("test/golden/test_scroll_long_choices_top.bmp", display.eink.getFrameBuffer(),
+          display.getWidth(), display.getHeight());
+
+  // Navigate through all 14 choices: every selected choice must be visible and hit-testable
+  for (int i = 0; i < 14; ++i) {
+    dm.setSelectedChoice(i);
+    dm.scrollToSelectedChoice();
+    TEST_ASSERT_TRUE_MESSAGE(dm.isSelectedChoiceVisible(),
+                             "Selected choice must stay visible while navigating tall list");
+    bool hit = false;
+    for (int y = 0; y < display.getHeight(); ++y) {
+      if (dm.getChoiceIndexAtY(y) == i) {
+        hit = true;
+        break;
+      }
+    }
+    TEST_ASSERT_TRUE_MESSAGE(hit, "Selected choice must be hit-testable on screen");
+  }
+  TEST_ASSERT_TRUE(dm.isChoicesVisible());
+
+  dm.redraw(story, settings, refresh);
+  saveBMP("test/golden/test_scroll_long_choices_bottom.bmp", display.eink.getFrameBuffer(),
+          display.getWidth(), display.getHeight());
+
+  // Wrap back to Choice 0: must scroll cleanly back to top of choices
+  dm.setSelectedChoice(0);
+  dm.scrollToSelectedChoice();
+  TEST_ASSERT_TRUE(dm.isSelectedChoiceVisible());
+  TEST_ASSERT_EQUAL(dm.getNarrativeHeight(), dm.getScrollY());
+}
+
+void test_scroll_font_and_margin_change_preserves_history(void) {
+  TestDisplay display(480, 800);
+  StoryMetadata meta;
+  AppSettings settings = AppSettings::defaults();
+  strncpy(settings.storyFont, "sans-medium", sizeof(settings.storyFont) - 1);
+  settings.overrideStoryFont = true;
+  settings.marginPx = 16;
+  settings.choiceFontIndex = 1;
+
+  InkDisplayManager dm(display);
+  dm.applySettings(settings);
+  dm.resolveAndApplyFont(meta, "story", "");
+
+  for (int i = 0; i < 40; ++i) {
+    WrappedLine line;
+    line.isOld = (i < 15);
+    char buf[64];
+    snprintf(buf, sizeof(buf), "History line %02d preserved across font changes.", i);
+    line.block.addRun(buf, EpdFontFamily::REGULAR);
+    dm.addWrappedLine(line);
+  }
+  dm.setupTestChoices({"Continue", "Inspect", "Rest", "Leave"});
+  dm.setChoicesRevealed(true);
+  dm.updateMaxScrollY();
+  dm.setScrollY(0);
+  dm.pageDown();
+  TEST_ASSERT_TRUE(dm.getScrollY() > 0);
+
+  // Switch to smaller font and larger margins
+  strncpy(settings.storyFont, "sans-small", sizeof(settings.storyFont) - 1);
+  settings.marginPx = 24;
+  settings.choiceFontIndex = 0;
+  dm.applySettings(settings);
+  dm.resolveAndApplyFont(meta, "story", "");
+
+  // Story text history MUST NOT be cleared
+  TEST_ASSERT_EQUAL_MESSAGE(40, dm.getHistorySize(),
+                            "Font/margin change must never clear story history");
+  TEST_ASSERT_TRUE(dm.getScrollY() >= 0 && dm.getScrollY() <= dm.getMaxScrollY());
+
+  // Paging up to 0 and down to choices must still work cleanly
+  int guard = 0;
+  while (dm.getScrollY() > 0 && guard++ < 20) {
+    int before = dm.getScrollY();
+    dm.pageUp();
+    TEST_ASSERT_TRUE(dm.getScrollY() < before);
+  }
+  TEST_ASSERT_EQUAL(0, dm.getScrollY());
+
+  guard = 0;
+  while (!dm.isAllChoicesVisible() && guard++ < 20) {
+    int before = dm.getScrollY();
+    dm.pageDown();
+    TEST_ASSERT_TRUE(dm.getScrollY() > before);
+  }
+  TEST_ASSERT_TRUE(dm.isAllChoicesVisible());
+
+  // Switch to larger serif font and verify history still intact
+  strncpy(settings.storyFont, "literata-medium", sizeof(settings.storyFont) - 1);
+  settings.marginPx = 12;
+  dm.applySettings(settings);
+  dm.resolveAndApplyFont(meta, "story", "");
+  TEST_ASSERT_EQUAL(40, dm.getHistorySize());
+  TEST_ASSERT_TRUE(dm.getScrollY() >= 0 && dm.getScrollY() <= dm.getMaxScrollY());
+}
+
+void test_scroll_lazy_trim_preserves_turn_start(void) {
+  TestDisplay display(480, 800);
+  StoryMetadata meta;
+  AppSettings settings = AppSettings::defaults();
+  settings.marginPx = 16;
+
+  InkDisplayManager dm(display);
+  dm.applySettings(settings);
+  dm.resolveAndApplyFont(meta, "story", "");
+
+  // 30 old lines + 90 current-turn lines (exceeds no-PSRAM 50/75 steady state)
+  for (int i = 0; i < 30; ++i) {
+    WrappedLine line;
+    line.isOld = true;
+    char buf[48];
+    snprintf(buf, sizeof(buf), "Old line %02d", i);
+    line.block.addRun(buf, EpdFontFamily::REGULAR);
+    dm.addWrappedLine(line);
+  }
+  for (int i = 0; i < 90; ++i) {
+    WrappedLine line;
+    line.isOld = false;
+    char buf[48];
+    snprintf(buf, sizeof(buf), "Turn line %02d", i);
+    line.block.addRun(buf, EpdFontFamily::REGULAR);
+    dm.addWrappedLine(line);
+  }
+
+  // trimOldHistory evicts all 30 old lines while keeping ALL 90 current-turn lines intact
+  dm.trimOldHistory(50);
+  TEST_ASSERT_EQUAL(90, dm.getHistorySize());
+  TEST_ASSERT_EQUAL_STRING("Turn line 00", dm.getHistory().front().block.runs[0].text.c_str());
+
+  dm.setupTestChoices({"Done"});
+  dm.setChoicesRevealed(false);
+  dm.doAutoScroll(90, false);
+  TEST_ASSERT_EQUAL(0, dm.getScrollY());
+
+  // Simulate paging down through the long turn with lazy trimScrolledAbove(50)
+  int lineH = display.renderer.getLineHeight(1);
+  int pages = 0;
+  while (!dm.isChoicesRevealed() && pages++ < 20) {
+    dm.pageDown();
+    // Remember which line is currently at the top of the viewport before trimming
+    size_t idxBefore = static_cast<size_t>(dm.getScrollY() / lineH);
+    std::string topTextBefore =
+        (idxBefore < dm.getHistorySize())
+            ? dm.getHistory()[idxBefore].block.runs[0].text
+            : "";
+
+    dm.trimScrolledAbove(50);
+
+    // Top visible line must stay identical (zero visual jump after eviction)
+    if (!topTextBefore.empty()) {
+      size_t idxAfter = static_cast<size_t>(dm.getScrollY() / lineH);
+      TEST_ASSERT_TRUE(idxAfter < dm.getHistorySize());
+      TEST_ASSERT_EQUAL_STRING(topTextBefore.c_str(),
+                               dm.getHistory()[idxAfter].block.runs[0].text.c_str());
+    }
+  }
+
+  TEST_ASSERT_TRUE(dm.isChoicesRevealed());
+  // Scrolled-past lines should have been reclaimed back down to the target (50)
+  TEST_ASSERT_EQUAL_MESSAGE(50, dm.getHistorySize(),
+                            "trimScrolledAbove must reclaim scrolled-past lines down to target");
+
+  // Paging up after trimming must stay non-negative and reach 0 cleanly
+  int upGuard = 0;
+  while (dm.getScrollY() > 0 && upGuard++ < 20) {
+    dm.pageUp();
+    TEST_ASSERT_TRUE(dm.getScrollY() >= 0);
+  }
+  TEST_ASSERT_EQUAL(0, dm.getScrollY());
+}
+
 void test_battery_widget_x3_screenshot(void) {
   TestDisplay display(528, 792);
   BatteryMonitor battery;
@@ -3784,6 +4535,13 @@ int main(int argc, char **argv) {
   RUN_TEST(test_menu_modal_paginated_screenshot);
   RUN_TEST(test_ink_display_manager_choice_overflow);
   RUN_TEST(test_ink_display_manager_ten_choices);
+  RUN_TEST(test_scroll_short_turns_continuous);
+  RUN_TEST(test_scroll_long_turn_roundtrip);
+  RUN_TEST(test_scroll_image_partial_and_full_snap);
+  RUN_TEST(test_offscreen_choice_navigation_and_confirm);
+  RUN_TEST(test_scroll_extra_long_choices);
+  RUN_TEST(test_scroll_font_and_margin_change_preserves_history);
+  RUN_TEST(test_scroll_lazy_trim_preserves_turn_start);
   RUN_TEST(test_battery_percentage_interpolation);
 
   // X3 (792x528) Golden Screenshot Tests
