@@ -9,6 +9,7 @@
 #include "GfxRenderer.h"
 #include "hal/IStorage.h"
 #include "InkDisplayManager.h"
+#include <eenk/EenkSave.h>
 
 class InkStoryManager;
 
@@ -29,6 +30,7 @@ struct CheckpointEntry {
   // On-disk location in save file when snapshotData is empty
   size_t fileOffset = 0;
   size_t snapshotLen = 0;
+  eenk::SaveFormat diskFormat = eenk::SaveFormat::Enk2;
 
   CheckpointEntry() = default;
   CheckpointEntry(std::string t, std::vector<uint8_t> snap, std::deque<WrappedLine> hist)
@@ -41,21 +43,37 @@ struct CheckpointEntry {
 
 class StorySaveManager {
 public:
-  static constexpr uint32_t MAGIC_ENK1 = 0x314B4E45; // "ENK1"
-  static constexpr uint32_t MAGIC_ENK2 = 0x324B4E45; // "ENK2"
+  static constexpr uint32_t MAGIC_ENK1 = eenk::MAGIC_ENK1; // "ENK1"
+  static constexpr uint32_t MAGIC_ENK2 = eenk::MAGIC_ENK2; // "ENK2"
+  static constexpr uint32_t MAGIC_ENK3 = eenk::MAGIC_ENK3; // "ENK3"
+
+  // ESP32-C3 (no PSRAM) keeps writing ENK2 for minimal RAM overhead.
+  // ESP32-S3 (BOARD_HAS_PSRAM) and desktop native write ENK3 (styled logical
+  // paragraphs, shared with CrossPlay). All targets read ENK1, ENK2, and ENK3.
+  static constexpr eenk::SaveFormat defaultWriteFormat() {
+#if defined(BOARD_HAS_PSRAM) || defined(PLATFORM_NATIVE)
+    return eenk::SaveFormat::Enk3;
+#else
+    return eenk::SaveFormat::Enk2;
+#endif
+  }
 
   StorySaveManager();
   ~StorySaveManager();
 
   void init(const std::string &saveFilePath, uint32_t storyHash);
 
+  void setWriteFormat(eenk::SaveFormat fmt) { _writeFormat = fmt; }
+  eenk::SaveFormat getWriteFormat() const { return _writeFormat; }
+  eenk::SaveFormat getLastLoadedFormat() const { return _loadedFormat; }
+
   const std::string &getSaveFilePath() const { return _saveFilePath; }
   uint32_t getStoryHash() const { return _storyHash; }
 
-  // Load save file from storage (supports ENK2 and backward-compat ENK1)
+  // Load save file from storage (supports ENK3, ENK2, and backward-compat ENK1)
   bool loadSaveFile(IStorage &storage, InkStoryManager *storyMgr = nullptr);
 
-  // Write ENK2 save file to storage
+  // Write save file to storage (ENK3 on PSRAM/native, ENK2 on ESP32-C3)
   bool writeSaveFile(IStorage &storage);
 
   // Main progress management
@@ -116,40 +134,44 @@ public:
 
   // Serialization helpers (public for testing/utilities)
   static bool serializeHistory(const std::deque<WrappedLine> &history,
-                               class IFileWriter &writer);
+                               class IFileWriter &writer,
+                               eenk::SaveFormat fmt = defaultWriteFormat());
   static void serializeHistory(const std::deque<WrappedLine> &history,
-                               std::vector<uint8_t> &out);
+                               std::vector<uint8_t> &out,
+                               eenk::SaveFormat fmt = defaultWriteFormat());
   static bool deserializeHistory(class IFileReader &reader,
                                  std::deque<WrappedLine> &out,
-                                 InkStoryManager *storyMgr = nullptr);
+                                 InkStoryManager *storyMgr = nullptr,
+                                 eenk::SaveFormat fmt = eenk::SaveFormat::Enk2);
   static bool deserializeHistory(const uint8_t *&ptr, size_t &remaining,
                                  std::deque<WrappedLine> &out,
-                                 InkStoryManager *storyMgr = nullptr);
+                                 InkStoryManager *storyMgr = nullptr,
+                                 eenk::SaveFormat fmt = eenk::SaveFormat::Enk2);
+
+  static std::vector<eenk::Paragraph> wrappedLinesToParagraphs(
+      const std::deque<WrappedLine> &history);
 
 private:
-  static constexpr size_t kMaxSaneSnapshotBytes = 8u * 1024u * 1024u;
-  static constexpr uint16_t kMaxSaneTitleLen = 512;
+  static constexpr size_t kMaxSaneSnapshotBytes = eenk::kMaxSaneSnapshotBytes;
+  static constexpr uint16_t kMaxSaneTitleLen = eenk::kMaxSaneTitleLen;
 
   bool writeSaveData(class IFileWriter &writer, class IFileReader *oldReader,
                      std::vector<size_t> *outNewOffsets = nullptr);
-  // Skip a serialized history in a reader without allocating (for disk-backed
-  // checkpoint loads). Returns false on truncation.
-  static bool skipHistory(class IFileReader &reader);
-  // Stream-copy a serialized history from oldReader (at historyOffset) to
-  // writer without materializing a deque (for truncation / rewrite persists).
-  // Returns bytes copied, or 0 on failure (empty history is 2 bytes, so 0
-  // unambiguously means failure).
+  static bool skipHistory(class IFileReader &reader, eenk::SaveFormat fmt);
   static size_t copyHistoryBytes(class IFileReader &oldReader,
                                  size_t historyOffset,
+                                 eenk::SaveFormat srcFmt,
+                                 eenk::SaveFormat dstFmt,
                                  class IFileWriter &writer);
-  // Load a disk-backed checkpoint history on demand (historyOffset =
-  // fileOffset + snapshotLen). Returns false on truncation.
   static bool loadCheckpointHistoryFromDisk(
       IStorage &storage, const std::string &savePath, size_t historyOffset,
-      std::deque<WrappedLine> &out, InkStoryManager *storyMgr);
+      eenk::SaveFormat fmt, std::deque<WrappedLine> &out,
+      InkStoryManager *storyMgr);
 
   std::string _saveFilePath;
   uint32_t _storyHash = 0;
+  eenk::SaveFormat _writeFormat = defaultWriteFormat();
+  eenk::SaveFormat _loadedFormat = eenk::SaveFormat::Unknown;
 
   bool _hasMainProgress = false;
   std::vector<uint8_t> _mainSnapshot;
@@ -157,7 +179,9 @@ private:
   size_t _borrowedMainSnapLen = 0;
   SnapshotStreamFn _mainStreamFn = nullptr;
   std::deque<WrappedLine> _mainHistory;
+  eenk::SaveFormat _mainHistoryFormat = eenk::SaveFormat::Enk2;
   std::vector<uint8_t> _mainHistorySerialized;
+  eenk::SaveFormat _mainHistorySerializedFormat = defaultWriteFormat();
 
   std::vector<CheckpointEntry> _checkpoints;
 };

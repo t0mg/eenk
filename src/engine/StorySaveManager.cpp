@@ -5,6 +5,134 @@
 #include <cstdio>
 #include <cstring>
 
+namespace {
+
+class EenkWriterAdapter final : public eenk::IWriter {
+public:
+  explicit EenkWriterAdapter(IFileWriter &w) : _w(w) {}
+  bool write(const void *data, size_t size) override {
+    if (!_w.write(data, size))
+      return false;
+    _written += size;
+    return true;
+  }
+  size_t written() const { return _written; }
+
+private:
+  IFileWriter &_w;
+  size_t _written = 0;
+};
+
+class EenkReaderAdapter final : public eenk::IReader {
+public:
+  explicit EenkReaderAdapter(IFileReader &r) : _r(r) {}
+  size_t read(void *dest, size_t size) override { return _r.read(dest, size); }
+  bool seek(size_t offset) override { return _r.seek(offset); }
+  size_t tell() const override { return _r.tell(); }
+  size_t size() const override { return _r.size(); }
+
+private:
+  IFileReader &_r;
+};
+
+class VectorEenkWriter final : public eenk::IWriter {
+public:
+  explicit VectorEenkWriter(std::vector<uint8_t> &out) : _out(out) {}
+  bool write(const void *data, size_t size) override {
+    if (size == 0)
+      return true;
+    const auto *b = static_cast<const uint8_t *>(data);
+    _out.insert(_out.end(), b, b + size);
+    return true;
+  }
+
+private:
+  std::vector<uint8_t> &_out;
+};
+
+eenk::TextStyle fromEpdStyle(EpdFontFamily::Style style) {
+  switch (style) {
+  case EpdFontFamily::BOLD:
+    return eenk::TextStyle::Bold;
+  case EpdFontFamily::ITALIC:
+    return eenk::TextStyle::Italic;
+  case EpdFontFamily::BOLD_ITALIC:
+    return eenk::TextStyle::BoldItalic;
+  default:
+    return eenk::TextStyle::Regular;
+  }
+}
+
+EpdFontFamily::Style toEpdStyle(eenk::TextStyle style) {
+  switch (style) {
+  case eenk::TextStyle::Bold:
+    return EpdFontFamily::BOLD;
+  case eenk::TextStyle::Italic:
+    return EpdFontFamily::ITALIC;
+  case eenk::TextStyle::BoldItalic:
+    return EpdFontFamily::BOLD_ITALIC;
+  default:
+    return EpdFontFamily::REGULAR;
+  }
+}
+
+void appendStyledRun(std::vector<eenk::StyledRun> &runs, const std::string &text,
+                     eenk::TextStyle style) {
+  if (text.empty())
+    return;
+  if (!runs.empty() && runs.back().style == style) {
+    runs.back().text += text;
+  } else {
+    runs.emplace_back(text, style);
+  }
+}
+
+void paragraphsToWrappedLines(const std::vector<eenk::Paragraph> &paragraphs,
+                              std::deque<WrappedLine> &out,
+                              InkStoryManager *storyMgr) {
+  out.clear();
+  for (const auto &p : paragraphs) {
+    WrappedLine wl;
+    wl.isOld = p.isOld;
+    wl.isImage = p.isImage;
+    wl.imagePath = p.imagePath;
+    wl.imageHeight = (p.isImage && storyMgr)
+                         ? storyMgr->getImageHeight(p.imagePath.c_str())
+                         : (p.isImage ? 280 : 0);
+    wl.endOfParagraph = true;
+    if (!p.isImage) {
+      for (const auto &r : p.runs) {
+        wl.block.addRun(r.text, toEpdStyle(r.style));
+      }
+    }
+    out.push_back(std::move(wl));
+  }
+}
+
+void restoreLinesIntoDisplay(const std::deque<WrappedLine> &lines,
+                             eenk::SaveFormat fmt, InkDisplayManager &display) {
+  if (fmt == eenk::SaveFormat::Enk3) {
+    for (const auto &l : lines) {
+      eenk::Paragraph p;
+      p.isOld = l.isOld;
+      p.isImage = l.isImage;
+      p.imagePath = l.imagePath;
+      if (!l.isImage) {
+        for (const auto &r : l.block.runs) {
+          p.runs.emplace_back(r.text, fromEpdStyle(r.style));
+        }
+      }
+      display.addParagraph(p, l.imageHeight);
+    }
+  } else {
+    for (const auto &l : lines) {
+      display.addWrappedLine(l);
+    }
+  }
+}
+
+} // namespace
+
 StorySaveManager::StorySaveManager() {}
 
 StorySaveManager::~StorySaveManager() {}
@@ -13,13 +141,16 @@ void StorySaveManager::init(const std::string &saveFilePath,
                             uint32_t storyHash) {
   _saveFilePath = saveFilePath;
   _storyHash = storyHash;
+  _loadedFormat = eenk::SaveFormat::Unknown;
   _hasMainProgress = false;
   _mainSnapshot.clear();
   _mainSnapshot.shrink_to_fit();
   _mainHistory.clear();
   _mainHistory.shrink_to_fit();
+  _mainHistoryFormat = eenk::SaveFormat::Enk2;
   _mainHistorySerialized.clear();
   _mainHistorySerialized.shrink_to_fit();
+  _mainHistorySerializedFormat = _writeFormat;
   _borrowedMainSnapshot = nullptr;
   _borrowedMainSnapLen = 0;
   _mainStreamFn = nullptr;
@@ -27,8 +158,66 @@ void StorySaveManager::init(const std::string &saveFilePath,
   _checkpoints.shrink_to_fit();
 }
 
+std::vector<eenk::Paragraph> StorySaveManager::wrappedLinesToParagraphs(
+    const std::deque<WrappedLine> &history) {
+  std::vector<eenk::Paragraph> out;
+  eenk::Paragraph current;
+  bool active = false;
+
+  auto flush = [&]() {
+    if (!active)
+      return;
+    out.push_back(std::move(current));
+    current = eenk::Paragraph{};
+    active = false;
+  };
+
+  for (const auto &line : history) {
+    if (line.isImage) {
+      flush();
+      out.push_back(eenk::Paragraph::makeImage(line.imagePath, line.isOld));
+      continue;
+    }
+
+    if (active && current.isOld != line.isOld) {
+      flush();
+    }
+
+    if (!active) {
+      active = true;
+      current = eenk::Paragraph{};
+      current.isOld = line.isOld;
+    } else if (!line.block.runs.empty() && !current.runs.empty()) {
+      const std::string &prevText = current.runs.back().text;
+      const std::string &nextText = line.block.runs.front().text;
+      if (!prevText.empty() && !nextText.empty() && prevText.back() != ' ' &&
+          prevText.back() != '\n' && nextText.front() != ' ' &&
+          nextText.front() != '\n') {
+        current.runs.back().text.push_back(' ');
+      }
+    }
+
+    for (const auto &r : line.block.runs) {
+      appendStyledRun(current.runs, r.text, fromEpdStyle(r.style));
+    }
+
+    if (line.endOfParagraph) {
+      flush();
+    }
+  }
+  flush();
+  return out;
+}
+
 bool StorySaveManager::serializeHistory(const std::deque<WrappedLine> &history,
-                                        IFileWriter &writer) {
+                                        IFileWriter &writer,
+                                        eenk::SaveFormat fmt) {
+  if (fmt == eenk::SaveFormat::Enk3) {
+    std::vector<eenk::Paragraph> paragraphs = wrappedLinesToParagraphs(history);
+    EenkWriterAdapter adapter(writer);
+    return eenk::serializeHistoryEnk3(paragraphs, adapter);
+  }
+
   uint16_t historySize = static_cast<uint16_t>(history.size());
   uint8_t szBuf[2] = {static_cast<uint8_t>(historySize & 0xFF),
                       static_cast<uint8_t>((historySize >> 8) & 0xFF)};
@@ -59,14 +248,21 @@ bool StorySaveManager::serializeHistory(const std::deque<WrappedLine> &history,
 }
 
 void StorySaveManager::serializeHistory(const std::deque<WrappedLine> &history,
-                                        std::vector<uint8_t> &out) {
+                                        std::vector<uint8_t> &out,
+                                        eenk::SaveFormat fmt) {
   out.clear();
-  // Reserve once to avoid repeated reallocations and heap fragmentation during save.
   size_t estimate = 2 + history.size() * 64;
   if (estimate > 256 * 1024) {
     estimate = 256 * 1024;
   }
   out.reserve(estimate);
+
+  if (fmt == eenk::SaveFormat::Enk3) {
+    std::vector<eenk::Paragraph> paragraphs = wrappedLinesToParagraphs(history);
+    VectorEenkWriter vw(out);
+    eenk::serializeHistoryEnk3(paragraphs, vw);
+    return;
+  }
 
   uint16_t historySize = static_cast<uint16_t>(history.size());
   out.push_back(static_cast<uint8_t>(historySize & 0xFF));
@@ -93,7 +289,16 @@ void StorySaveManager::serializeHistory(const std::deque<WrappedLine> &history,
 bool StorySaveManager::deserializeHistory(const uint8_t *&ptr,
                                           size_t &remaining,
                                           std::deque<WrappedLine> &out,
-                                          InkStoryManager *storyMgr) {
+                                          InkStoryManager *storyMgr,
+                                          eenk::SaveFormat fmt) {
+  if (fmt == eenk::SaveFormat::Enk3) {
+    std::vector<eenk::Paragraph> paragraphs;
+    if (!eenk::deserializeHistoryEnk3(ptr, remaining, paragraphs))
+      return false;
+    paragraphsToWrappedLines(paragraphs, out, storyMgr);
+    return true;
+  }
+
   out.clear();
   if (remaining < 2)
     return false;
@@ -148,7 +353,17 @@ bool StorySaveManager::deserializeHistory(const uint8_t *&ptr,
 
 bool StorySaveManager::deserializeHistory(IFileReader &reader,
                                           std::deque<WrappedLine> &out,
-                                          InkStoryManager *storyMgr) {
+                                          InkStoryManager *storyMgr,
+                                          eenk::SaveFormat fmt) {
+  if (fmt == eenk::SaveFormat::Enk3) {
+    EenkReaderAdapter adapter(reader);
+    std::vector<eenk::Paragraph> paragraphs;
+    if (!eenk::deserializeHistoryEnk3(adapter, paragraphs))
+      return false;
+    paragraphsToWrappedLines(paragraphs, out, storyMgr);
+    return true;
+  }
+
   out.clear();
   uint8_t szBuf[2];
   if (reader.read(szBuf, 2) != 2)
@@ -199,86 +414,46 @@ bool StorySaveManager::deserializeHistory(IFileReader &reader,
   return true;
 }
 
-bool StorySaveManager::skipHistory(IFileReader &reader) {
-  uint8_t szBuf[2];
-  if (reader.read(szBuf, 2) != 2) {
-    return false;
+bool StorySaveManager::skipHistory(IFileReader &reader, eenk::SaveFormat fmt) {
+  EenkReaderAdapter adapter(reader);
+  if (fmt == eenk::SaveFormat::Enk3) {
+    return eenk::skipHistoryEnk3(adapter);
   }
-  uint16_t historySize = szBuf[0] | (static_cast<uint16_t>(szBuf[1]) << 8);
-  for (uint16_t i = 0; i < historySize; ++i) {
-    uint8_t lenBuf[2];
-    if (reader.read(lenBuf, 2) != 2) {
-      return false;
-    }
-    uint16_t lineLen = lenBuf[0] | (static_cast<uint16_t>(lenBuf[1]) << 8);
-    size_t next = reader.tell() + lineLen + 1; // text + flags
-    if (next > reader.size()) {
-      return false;
-    }
-    if (!reader.seek(next)) {
-      return false;
-    }
-  }
-  return true;
+  return eenk::skipHistoryEnk2(adapter);
 }
 
 size_t StorySaveManager::copyHistoryBytes(IFileReader &oldReader,
                                           size_t historyOffset,
+                                          eenk::SaveFormat srcFmt,
+                                          eenk::SaveFormat dstFmt,
                                           IFileWriter &writer) {
-  size_t bytesCopied = 0;
-  auto countedWrite = [&](const void *data, size_t len) -> bool {
-    if (!writer.write(data, len)) {
-      return false;
+  EenkReaderAdapter rAdapter(oldReader);
+  EenkWriterAdapter wAdapter(writer);
+  if (srcFmt == dstFmt) {
+    if (dstFmt == eenk::SaveFormat::Enk3) {
+      return eenk::copyHistoryBytesEnk3(rAdapter, historyOffset, wAdapter);
     }
-    bytesCopied += len;
-    return true;
-  };
-  if (!oldReader.seek(historyOffset)) {
+    return eenk::copyHistoryBytesEnk2(rAdapter, historyOffset, wAdapter);
+  }
+  if (srcFmt == eenk::SaveFormat::Enk2 && dstFmt == eenk::SaveFormat::Enk3) {
+    return eenk::convertHistoryEnk2ToEnk3(rAdapter, historyOffset, wAdapter);
+  }
+  // Cross-format fallback (ENK3 -> ENK2): materialize and re-serialize.
+  if (!oldReader.seek(historyOffset))
     return 0;
-  }
-  uint8_t szBuf[2];
-  if (oldReader.read(szBuf, 2) != 2) {
+  std::deque<WrappedLine> temp;
+  if (!deserializeHistory(oldReader, temp, nullptr, srcFmt))
     return 0;
-  }
-  if (!countedWrite(szBuf, 2)) {
+  EenkWriterAdapter counter(writer);
+  if (!serializeHistory(temp, writer, dstFmt))
     return 0;
-  }
-  uint16_t historySize = szBuf[0] | (static_cast<uint16_t>(szBuf[1]) << 8);
-  uint8_t chunk[256];
-  for (uint16_t i = 0; i < historySize; ++i) {
-    uint8_t lenBuf[2];
-    if (oldReader.read(lenBuf, 2) != 2) {
-      return 0;
-    }
-    if (!countedWrite(lenBuf, 2)) {
-      return 0;
-    }
-    uint16_t lineLen = lenBuf[0] | (static_cast<uint16_t>(lenBuf[1]) << 8);
-    size_t remaining = lineLen;
-    while (remaining > 0) {
-      size_t toCopy = remaining > sizeof(chunk) ? sizeof(chunk) : remaining;
-      if (oldReader.read(chunk, toCopy) != toCopy) {
-        return 0;
-      }
-      if (!countedWrite(chunk, toCopy)) {
-        return 0;
-      }
-      remaining -= toCopy;
-    }
-    uint8_t flags = 0;
-    if (oldReader.read(&flags, 1) != 1) {
-      return 0;
-    }
-    if (!countedWrite(&flags, 1)) {
-      return 0;
-    }
-  }
-  return bytesCopied;
+  return 1; // non-zero sentinel; writeSaveData tracks currentOffset directly when needed
 }
 
 bool StorySaveManager::loadCheckpointHistoryFromDisk(
     IStorage &storage, const std::string &savePath, size_t historyOffset,
-    std::deque<WrappedLine> &out, InkStoryManager *storyMgr) {
+    eenk::SaveFormat fmt, std::deque<WrappedLine> &out,
+    InkStoryManager *storyMgr) {
   bool ok = false;
   storage.readStream(savePath.c_str(), [&](IFileReader &reader) -> bool {
     if (historyOffset >= reader.size()) {
@@ -287,7 +462,7 @@ bool StorySaveManager::loadCheckpointHistoryFromDisk(
     if (!reader.seek(historyOffset)) {
       return false;
     }
-    if (!deserializeHistory(reader, out, storyMgr)) {
+    if (!deserializeHistory(reader, out, storyMgr, fmt)) {
       return false;
     }
     ok = true;
@@ -314,13 +489,14 @@ bool StorySaveManager::loadSaveFile(IStorage &storage,
       return false;
     }
   } else if (storage.fileExists(tmpPath.c_str())) {
-    // Clean up orphaned .tmp left by an interrupted write before rename
     storage.deleteFile(tmpPath.c_str());
   }
 
   _hasMainProgress = false;
+  _loadedFormat = eenk::SaveFormat::Unknown;
   _mainSnapshot.clear();
   _mainHistory.clear();
+  _mainHistoryFormat = eenk::SaveFormat::Enk2;
   _checkpoints.clear();
 
   return storage.readStream(
@@ -365,6 +541,7 @@ bool StorySaveManager::loadSaveFile(IStorage &storage,
         }
 
         if (magic == MAGIC_ENK1) {
+          _loadedFormat = eenk::SaveFormat::Enk1;
           uint32_t snapSize = 0;
           if (!readU32(snapSize))
             return false;
@@ -375,10 +552,17 @@ bool StorySaveManager::loadSaveFile(IStorage &storage,
             if (reader.read(_mainSnapshot.data(), snapSize) != snapSize)
               return false;
             _hasMainProgress = true;
-            deserializeHistory(reader, _mainHistory, storyMgr);
+            _mainHistoryFormat = eenk::SaveFormat::Enk2;
+            deserializeHistory(reader, _mainHistory, storyMgr,
+                               eenk::SaveFormat::Enk2);
           }
           return _hasMainProgress;
-        } else if (magic == MAGIC_ENK2) {
+        } else if (magic == MAGIC_ENK2 || magic == MAGIC_ENK3) {
+          const eenk::SaveFormat fmt = (magic == MAGIC_ENK3)
+                                           ? eenk::SaveFormat::Enk3
+                                           : eenk::SaveFormat::Enk2;
+          _loadedFormat = fmt;
+
           // Section 1: Main progress
           uint8_t hasMain = 0;
           if (!readU8(hasMain))
@@ -396,7 +580,8 @@ bool StorySaveManager::loadSaveFile(IStorage &storage,
               if (reader.read(_mainSnapshot.data(), snapSize) != snapSize)
                 return false;
             }
-            if (!deserializeHistory(reader, _mainHistory, storyMgr))
+            _mainHistoryFormat = fmt;
+            if (!deserializeHistory(reader, _mainHistory, storyMgr, fmt))
               return false;
           }
 
@@ -425,20 +610,17 @@ bool StorySaveManager::loadSaveFile(IStorage &storage,
                   break;
                 size_t snapOffset = reader.tell();
 
-                // Skip snapshot payload in stream! Avoids allocating snapshot in heap.
                 if (!reader.seek(snapOffset + snapLen))
                   break;
 
-                // Disk-backed histories: skip without allocating a deque.
-                // History stays on SD (at snapOffset + snapLen) and is loaded
-                // on demand in restoreCheckpoint().
-                if (!skipHistory(reader))
+                if (!skipHistory(reader, fmt))
                   break;
 
                 CheckpointEntry cp;
                 cp.title = std::move(title);
                 cp.fileOffset = snapOffset;
                 cp.snapshotLen = snapLen;
+                cp.diskFormat = fmt;
                 _checkpoints.push_back(std::move(cp));
               }
             }
@@ -453,15 +635,35 @@ bool StorySaveManager::loadSaveFile(IStorage &storage,
 bool StorySaveManager::writeSaveData(IFileWriter &writer,
                                      IFileReader *oldReader,
                                      std::vector<size_t> *outNewOffsets) {
+  const eenk::SaveFormat targetFmt =
+      (_writeFormat == eenk::SaveFormat::Enk3) ? eenk::SaveFormat::Enk3
+                                               : eenk::SaveFormat::Enk2;
+  const uint32_t targetMagic =
+      (targetFmt == eenk::SaveFormat::Enk3) ? MAGIC_ENK3 : MAGIC_ENK2;
+
   size_t currentOffset = 0;
 
-  auto writeData = [&](const void *data, size_t size) -> bool {
-    if (!writer.write(data, size))
-      return false;
-    currentOffset += size;
-    return true;
+  class CountedFileWriter final : public IFileWriter {
+  public:
+    CountedFileWriter(IFileWriter &inner, size_t &offset)
+        : _inner(inner), _offset(offset) {}
+    bool write(const void *data, size_t size) override {
+      if (!_inner.write(data, size))
+        return false;
+      _offset += size;
+      return true;
+    }
+
+  private:
+    IFileWriter &_inner;
+    size_t &_offset;
   };
 
+  CountedFileWriter countedWriter(writer, currentOffset);
+
+  auto writeData = [&](const void *data, size_t size) -> bool {
+    return countedWriter.write(data, size);
+  };
   auto writeU8 = [&](uint8_t val) -> bool { return writeData(&val, 1); };
   auto writeU16 = [&](uint16_t val) -> bool {
     uint8_t buf[2] = {static_cast<uint8_t>(val & 0xFF),
@@ -477,7 +679,7 @@ bool StorySaveManager::writeSaveData(IFileWriter &writer,
   };
 
   // Header: magic (4), storyHash (4)
-  if (!writeU32(MAGIC_ENK2))
+  if (!writeU32(targetMagic))
     return false;
   if (!writeU32(_storyHash))
     return false;
@@ -487,47 +689,43 @@ bool StorySaveManager::writeSaveData(IFileWriter &writer,
     return false;
   if (_hasMainProgress) {
     uint32_t snapLen = static_cast<uint32_t>(
-        _mainStreamFn ? _borrowedMainSnapLen :
-        (_borrowedMainSnapshot != nullptr ? _borrowedMainSnapLen : _mainSnapshot.size()));
+        _mainStreamFn ? _borrowedMainSnapLen
+                      : (_borrowedMainSnapshot != nullptr ? _borrowedMainSnapLen
+                                                          : _mainSnapshot.size()));
     if (!writeU32(snapLen))
       return false;
     if (snapLen > 0) {
       if (_mainStreamFn) {
-        size_t written = _mainStreamFn(writer);
+        size_t written = _mainStreamFn(countedWriter);
         if (written != snapLen)
           return false;
-        currentOffset += written;
       } else {
-        const uint8_t *dataPtr =
-            _borrowedMainSnapshot != nullptr ? _borrowedMainSnapshot : _mainSnapshot.data();
+        const uint8_t *dataPtr = _borrowedMainSnapshot != nullptr
+                                     ? _borrowedMainSnapshot
+                                     : _mainSnapshot.data();
         if (!writeData(dataPtr, snapLen))
           return false;
       }
     }
-    
-    if (!_mainHistorySerialized.empty()) {
-      if (!writeData(_mainHistorySerialized.data(), _mainHistorySerialized.size()))
+
+    if (!_mainHistorySerialized.empty() &&
+        _mainHistorySerializedFormat == targetFmt) {
+      if (!writeData(_mainHistorySerialized.data(),
+                     _mainHistorySerialized.size()))
+        return false;
+    } else if (!_mainHistorySerialized.empty()) {
+      // Pre-serialized in a different format: decode and re-encode in targetFmt.
+      const uint8_t *p = _mainHistorySerialized.data();
+      size_t rem = _mainHistorySerialized.size();
+      std::deque<WrappedLine> decoded;
+      if (!deserializeHistory(p, rem, decoded, nullptr,
+                              _mainHistorySerializedFormat))
+        return false;
+      if (!serializeHistory(decoded, countedWriter, targetFmt))
         return false;
     } else {
-      uint16_t historySize = static_cast<uint16_t>(_mainHistory.size());
-      if (!writeU16(historySize))
+      if (!serializeHistory(_mainHistory, countedWriter, targetFmt))
         return false;
-      for (const auto &line : _mainHistory) {
-        std::string text = line.block.getText();
-        if (line.isImage) {
-          text = "\x1B[IMG:" + line.imagePath + "]";
-        }
-        uint16_t len = static_cast<uint16_t>(text.length());
-        if (!writeU16(len))
-          return false;
-        if (len > 0) {
-          if (!writeData(text.data(), len))
-            return false;
-        }
-        uint8_t flags = (line.isOld ? 1 : 0) | (line.endOfParagraph ? 2 : 0);
-        if (!writeU8(flags))
-          return false;
-      }
     }
   }
 
@@ -551,19 +749,20 @@ bool StorySaveManager::writeSaveData(IFileWriter &writer,
     }
 
     uint32_t snapLen = static_cast<uint32_t>(
-        cp.streamFn ? cp.snapshotLen :
-        (cp.borrowedSnapshot != nullptr ? cp.snapshotLen :
-        (!cp.snapshotData.empty() ? cp.snapshotData.size() : cp.snapshotLen)));
+        cp.streamFn ? cp.snapshotLen
+                    : (cp.borrowedSnapshot != nullptr
+                           ? cp.snapshotLen
+                           : (!cp.snapshotData.empty() ? cp.snapshotData.size()
+                                                       : cp.snapshotLen)));
     if (!writeU32(snapLen))
       return false;
 
     size_t newOffset = currentOffset;
 
     if (cp.streamFn) {
-      size_t written = cp.streamFn(writer);
+      size_t written = cp.streamFn(countedWriter);
       if (written != snapLen)
         return false;
-      currentOffset += written;
     } else if (cp.borrowedSnapshot != nullptr) {
       if (!writeData(cp.borrowedSnapshot, snapLen))
         return false;
@@ -584,9 +783,8 @@ bool StorySaveManager::writeSaveData(IFileWriter &writer,
         remaining -= toRead;
       }
     } else if (snapLen > 0) {
-      // No payload source for a non-empty snapshot: refuse rather than writing
-      // corrupt offsets into the save file.
-      printf("[StorySaveManager] Missing snapshot payload for checkpoint '%s' (%u bytes claimed)\n",
+      printf("[StorySaveManager] Missing snapshot payload for checkpoint '%s' "
+             "(%u bytes claimed)\n",
              cp.title.c_str(), (unsigned)snapLen);
       return false;
     }
@@ -599,11 +797,6 @@ bool StorySaveManager::writeSaveData(IFileWriter &writer,
     }
     cp.snapshotLen = snapLen;
 
-    // History source (priority order):
-    // 1. borrowedHistory (zero-copy new checkpoint)
-    // 2. cp.history (RAM: tests, legacy, or unsaved entry)
-    // 3. disk copy from oldReader (persisted disk-backed checkpoint)
-    // 4. empty (named milestone with no history)
     const std::deque<WrappedLine> *histSrc = nullptr;
     if (cp.borrowedHistory != nullptr) {
       histSrc = cp.borrowedHistory;
@@ -611,31 +804,14 @@ bool StorySaveManager::writeSaveData(IFileWriter &writer,
       histSrc = &cp.history;
     }
     if (histSrc != nullptr) {
-      uint16_t cpHistSize = static_cast<uint16_t>(histSrc->size());
-      if (!writeU16(cpHistSize))
+      if (!serializeHistory(*histSrc, countedWriter, targetFmt))
         return false;
-      for (const auto &line : *histSrc) {
-        std::string text = line.block.getText();
-        if (line.isImage) {
-          text = "\x1B[IMG:" + line.imagePath + "]";
-        }
-        uint16_t len = static_cast<uint16_t>(text.length());
-        if (!writeU16(len))
-          return false;
-        if (len > 0) {
-          if (!writeData(text.data(), len))
-            return false;
-        }
-        uint8_t flags = (line.isOld ? 1 : 0) | (line.endOfParagraph ? 2 : 0);
-        if (!writeU8(flags))
-          return false;
-      }
     } else if (oldReader && oldFileOffset > 0) {
       size_t oldHistOffset = oldFileOffset + snapLen;
-      size_t copied = copyHistoryBytes(*oldReader, oldHistOffset, writer);
+      size_t copied = copyHistoryBytes(*oldReader, oldHistOffset, cp.diskFormat,
+                                       targetFmt, countedWriter);
       if (copied == 0)
         return false;
-      currentOffset += copied;
     } else {
       if (!writeU16(0))
         return false;
@@ -649,6 +825,10 @@ bool StorySaveManager::writeSaveFile(IStorage &storage) {
   if (_saveFilePath.empty())
     return false;
 
+  const eenk::SaveFormat targetFmt =
+      (_writeFormat == eenk::SaveFormat::Enk3) ? eenk::SaveFormat::Enk3
+                                               : eenk::SaveFormat::Enk2;
+
   auto cleanupTransient = [&](bool dropUnpersisted) {
     for (auto &cp : _checkpoints) {
       cp.borrowedSnapshot = nullptr;
@@ -657,9 +837,9 @@ bool StorySaveManager::writeSaveFile(IStorage &storage) {
       if (!dropUnpersisted) {
         cp.snapshotData.clear();
         cp.snapshotData.shrink_to_fit();
-        // Disk-backed from here on: free RAM history after successful persist.
         cp.history.clear();
         cp.history.shrink_to_fit();
+        cp.diskFormat = targetFmt;
       }
     }
     if (dropUnpersisted) {
@@ -677,9 +857,9 @@ bool StorySaveManager::writeSaveFile(IStorage &storage) {
 
   bool hasDiskCheckpoints = false;
   for (const auto &cp : _checkpoints) {
-    bool hasNewSnapshot =
-        (cp.streamFn != nullptr) || (cp.borrowedSnapshot != nullptr) ||
-        !cp.snapshotData.empty();
+    bool hasNewSnapshot = (cp.streamFn != nullptr) ||
+                          (cp.borrowedSnapshot != nullptr) ||
+                          !cp.snapshotData.empty();
     if (!hasNewSnapshot && cp.fileOffset > 0 && cp.snapshotLen > 0) {
       hasDiskCheckpoints = true;
       break;
@@ -724,13 +904,15 @@ bool StorySaveManager::writeSaveFile(IStorage &storage) {
         _checkpoints[i].fileOffset = newOffsets[i];
       }
     }
+    _loadedFormat = targetFmt;
     cleanupTransient(false);
     return true;
   }
 
   bool ok = storage.writeStream(
-      _saveFilePath.c_str(),
-      [&](IFileWriter &writer) -> bool { return writeSaveData(writer, nullptr, &newOffsets); });
+      _saveFilePath.c_str(), [&](IFileWriter &writer) -> bool {
+        return writeSaveData(writer, nullptr, &newOffsets);
+      });
 
   if (ok) {
     for (size_t i = 0; i < _checkpoints.size(); ++i) {
@@ -738,6 +920,7 @@ bool StorySaveManager::writeSaveFile(IStorage &storage) {
         _checkpoints[i].fileOffset = newOffsets[i];
       }
     }
+    _loadedFormat = targetFmt;
   } else {
     storage.deleteFile(_saveFilePath.c_str());
   }
@@ -745,10 +928,9 @@ bool StorySaveManager::writeSaveFile(IStorage &storage) {
   return ok;
 }
 
-void StorySaveManager::saveMainProgress(
-    const uint8_t *snapData, size_t snapLen,
-    const std::deque<WrappedLine> &history,
-    bool borrowSnapshot) {
+void StorySaveManager::saveMainProgress(const uint8_t *snapData, size_t snapLen,
+                                        const std::deque<WrappedLine> &history,
+                                        bool borrowSnapshot) {
   if (snapData && snapLen > 0) {
     if (borrowSnapshot) {
       _borrowedMainSnapshot = snapData;
@@ -762,13 +944,13 @@ void StorySaveManager::saveMainProgress(
     }
     _mainStreamFn = nullptr;
     _mainHistory = history;
+    _mainHistoryFormat = eenk::SaveFormat::Enk2;
     _hasMainProgress = true;
   }
 }
 
 void StorySaveManager::saveMainProgressStreaming(
-    size_t snapLen,
-    const std::deque<WrappedLine> &history,
+    size_t snapLen, const std::deque<WrappedLine> &history,
     SnapshotStreamFn streamFn) {
   if (snapLen > 0 && streamFn) {
     _hasMainProgress = true;
@@ -778,6 +960,7 @@ void StorySaveManager::saveMainProgressStreaming(
     _mainSnapshot.clear();
     _mainSnapshot.shrink_to_fit();
     _mainHistory = history;
+    _mainHistoryFormat = eenk::SaveFormat::Enk2;
   }
 }
 
@@ -790,6 +973,7 @@ void StorySaveManager::saveMainProgressStreaming(
   _borrowedMainSnapLen = snapLen;
   _mainHistorySerialized.clear();
   _mainHistory = std::move(history);
+  _mainHistoryFormat = eenk::SaveFormat::Enk2;
   _mainStreamFn = streamFn;
 }
 
@@ -802,6 +986,7 @@ void StorySaveManager::saveMainProgressStreaming(
   _borrowedMainSnapLen = snapLen;
   _mainHistory.clear();
   _mainHistorySerialized = std::move(serializedHistory);
+  _mainHistorySerializedFormat = defaultWriteFormat();
   _mainStreamFn = streamFn;
 }
 
@@ -814,6 +999,7 @@ void StorySaveManager::clearMainProgress() {
   _mainSnapshot.shrink_to_fit();
   _mainHistory.clear();
   _mainHistory.shrink_to_fit();
+  _mainHistoryFormat = eenk::SaveFormat::Enk2;
   _mainHistorySerialized.clear();
   _mainHistorySerialized.shrink_to_fit();
 }
@@ -821,10 +1007,11 @@ void StorySaveManager::clearMainProgress() {
 bool StorySaveManager::restoreMainProgress(InkStoryManager &story,
                                            InkDisplayManager &display,
                                            IStorage *storage) {
-  const uint8_t *dataPtr =
-      _borrowedMainSnapshot != nullptr ? _borrowedMainSnapshot : _mainSnapshot.data();
-  size_t dataLen =
-      _borrowedMainSnapshot != nullptr ? _borrowedMainSnapLen : _mainSnapshot.size();
+  const uint8_t *dataPtr = _borrowedMainSnapshot != nullptr
+                               ? _borrowedMainSnapshot
+                               : _mainSnapshot.data();
+  size_t dataLen = _borrowedMainSnapshot != nullptr ? _borrowedMainSnapLen
+                                                    : _mainSnapshot.size();
 
   if (!_hasMainProgress || dataLen == 0) {
     if (!_checkpoints.empty()) {
@@ -845,24 +1032,19 @@ bool StorySaveManager::restoreMainProgress(InkStoryManager &story,
     return false;
   }
 
-  for (const auto &l : _mainHistory) {
-    display.addWrappedLine(l);
-  }
+  restoreLinesIntoDisplay(_mainHistory, _mainHistoryFormat, display);
 
-  // Free restored snapshot payload from memory; inkcpp runner and display now own the state
   clearMainProgress();
-
   return true;
 }
 
-void StorySaveManager::saveCheckpoint(
-    const std::string &title, const uint8_t *snapData, size_t snapLen,
-    const std::deque<WrappedLine> &history,
-    bool borrowSnapshot) {
+void StorySaveManager::saveCheckpoint(const std::string &title,
+                                      const uint8_t *snapData, size_t snapLen,
+                                      const std::deque<WrappedLine> &history,
+                                      bool borrowSnapshot) {
   if (!snapData || snapLen == 0)
     return;
 
-  // 1. Deduplicate: remove any existing entry matching this key
   for (auto it = _checkpoints.begin(); it != _checkpoints.end(); ++it) {
     if (it->title == title) {
       _checkpoints.erase(it);
@@ -870,8 +1052,6 @@ void StorySaveManager::saveCheckpoint(
     }
   }
 
-  // 2. Append new checkpoint snapshot at the end (latest chronological tail)
-  // Named checkpoints (chapters/milestones) do not need display history, saving significant RAM
   CheckpointEntry cp;
   cp.title = title;
   cp.snapshotLen = snapLen;
@@ -888,12 +1068,10 @@ void StorySaveManager::saveCheckpoint(
 
 void StorySaveManager::saveCheckpointStreaming(
     const std::string &title, size_t snapLen,
-    const std::deque<WrappedLine> &history,
-    SnapshotStreamFn streamFn) {
+    const std::deque<WrappedLine> &history, SnapshotStreamFn streamFn) {
   if (snapLen == 0 || !streamFn)
     return;
 
-  // 1. Deduplicate: remove any existing entry matching this key
   for (auto it = _checkpoints.begin(); it != _checkpoints.end(); ++it) {
     if (it->title == title) {
       _checkpoints.erase(it);
@@ -901,7 +1079,6 @@ void StorySaveManager::saveCheckpointStreaming(
     }
   }
 
-  // 2. Append new checkpoint snapshot at the end (latest chronological tail)
   CheckpointEntry cp;
   cp.title = title;
   cp.snapshotLen = snapLen;
@@ -929,8 +1106,6 @@ void StorySaveManager::saveCheckpointBorrowed(
   cp.title = title;
   cp.snapshotLen = snapLen;
   cp.streamFn = std::move(streamFn);
-  // Zero-copy: borrow display history (no deque duplication). Named milestones
-  // keep no display history.
   if (title.empty()) {
     cp.borrowedHistory = &history;
   }
@@ -974,9 +1149,9 @@ bool StorySaveManager::restoreCheckpoint(size_t index, InkStoryManager &story,
   if (index >= _checkpoints.size())
     return false;
 
-  // Capture metadata before reclaiming display/runner memory.
   size_t cpFileOffset = _checkpoints[index].fileOffset;
   size_t cpSnapLen = _checkpoints[index].snapshotLen;
+  eenk::SaveFormat cpDiskFmt = _checkpoints[index].diskFormat;
   bool hasRamHistory = !_checkpoints[index].history.empty();
   const std::deque<WrappedLine> *borrowedHist =
       _checkpoints[index].borrowedHistory;
@@ -986,8 +1161,6 @@ bool StorySaveManager::restoreCheckpoint(size_t index, InkStoryManager &story,
   size_t memSnapLen =
       hasInMemSnapshot ? _checkpoints[index].snapshotData.size() : 0;
 
-  // 1. Reclaim heap memory from active display history, choices, mid-chapter progress,
-  //    and the current runner/globals before attempting to allocate snapshot buffers.
   display.clearHistory();
   display.clearChoices();
   display.setScrollY(0);
@@ -1012,7 +1185,8 @@ bool StorySaveManager::restoreCheckpoint(size_t index, InkStoryManager &story,
             return false;
           uint8_t *snapBuf = (uint8_t *)malloc(cpSnapLen);
           if (!snapBuf) {
-            printf("[StorySaveManager] Failed to allocate %u bytes for checkpoint snapshot\n",
+            printf("[StorySaveManager] Failed to allocate %u bytes for "
+                   "checkpoint snapshot\n",
                    (unsigned)cpSnapLen);
             return false;
           }
@@ -1044,8 +1218,6 @@ bool StorySaveManager::restoreCheckpoint(size_t index, InkStoryManager &story,
     return false;
   }
 
-  // 2. Restore display history: RAM first (tests / unsaved), else borrowed
-  //    (defensive), else load directly from SD into display history on demand.
   if (hasRamHistory) {
     for (const auto &l : _checkpoints[index].history) {
       display.addWrappedLine(l);
@@ -1056,14 +1228,17 @@ bool StorySaveManager::restoreCheckpoint(size_t index, InkStoryManager &story,
     }
   } else if (cpFileOffset > 0 && cpSnapLen > 0 && storage) {
     size_t histOffset = cpFileOffset + cpSnapLen;
+    std::deque<WrappedLine> loaded;
     if (!loadCheckpointHistoryFromDisk(*storage, _saveFilePath, histOffset,
-                                       display.getHistory(), &story)) {
+                                       cpDiskFmt, loaded, &story)) {
       display.clearHistory();
-      printf("[StorySaveManager] Checkpoint history load failed, continuing with empty history\n");
+      printf("[StorySaveManager] Checkpoint history load failed, continuing "
+             "with empty history\n");
+    } else {
+      restoreLinesIntoDisplay(loaded, cpDiskFmt, display);
     }
   }
 
-  // Pruning: delete all checkpoint entries chronologically after index
   if (index + 1 < _checkpoints.size()) {
     _checkpoints.erase(_checkpoints.begin() + index + 1, _checkpoints.end());
     _checkpoints.shrink_to_fit();
@@ -1074,6 +1249,7 @@ bool StorySaveManager::restoreCheckpoint(size_t index, InkStoryManager &story,
 
 void StorySaveManager::clearAll(IStorage &storage) {
   _hasMainProgress = false;
+  _loadedFormat = eenk::SaveFormat::Unknown;
   _borrowedMainSnapshot = nullptr;
   _borrowedMainSnapLen = 0;
   _mainStreamFn = nullptr;
@@ -1081,6 +1257,7 @@ void StorySaveManager::clearAll(IStorage &storage) {
   _mainSnapshot.shrink_to_fit();
   _mainHistory.clear();
   _mainHistory.shrink_to_fit();
+  _mainHistoryFormat = eenk::SaveFormat::Enk2;
   _mainHistorySerialized.clear();
   _mainHistorySerialized.shrink_to_fit();
   _checkpoints.clear();

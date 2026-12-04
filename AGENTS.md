@@ -172,6 +172,7 @@ src/
 | Library | Purpose |
 |---------|---------|
 | `ArabicShaper` | Arabic text shaping for RTL rendering |
+| `EenkCore` | Freestanding interactive fiction engine core (metadata, markup, tags, pager, package planner, ENK3 saves, `inkcpp` runner) shared with CrossPlay |
 | `EpdFont` | Bitmap font format and rendering |
 | `ExternalFont` | SD card font loading |
 | `FsAdapter` | Filesystem abstraction (SD/SPIFFS/Stdio) |

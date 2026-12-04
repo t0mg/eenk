@@ -39,12 +39,7 @@ public:
     void loadMediaSidecar(bool hasMediaFlag, const char* storyPath);
     SdFile& getMediaFile() { return _mediaFile; }
     
-    struct ImageMeta {
-        uint32_t offset;
-        uint32_t size;
-        uint32_t width;
-        uint32_t height;
-    };
+    using ImageMeta = eenk::ImageMeta;
     bool getImageMeta(const char* imagePath, ImageMeta& outMeta) const;
 
 private:
@@ -55,6 +50,6 @@ private:
     ink::runtime::globals _globals = nullptr;
     const unsigned char* _storyBuf = nullptr;
 
-    std::map<uint32_t, ImageMeta> _mediaDict;
+    eenk::MediaIndex _mediaIndex;
     SdFile _mediaFile;
 };

@@ -375,6 +375,67 @@ void InkDisplayManager::addWrappedLine(const WrappedLine &line) {
   _wrappedLines.push_back(line);
 }
 
+static EpdFontFamily::Style toEpdStyle(eenk::TextStyle style) {
+  switch (style) {
+  case eenk::TextStyle::Bold:
+    return EpdFontFamily::BOLD;
+  case eenk::TextStyle::Italic:
+    return EpdFontFamily::ITALIC;
+  case eenk::TextStyle::BoldItalic:
+    return EpdFontFamily::BOLD_ITALIC;
+  default:
+    return EpdFontFamily::REGULAR;
+  }
+}
+
+void InkDisplayManager::addParagraph(const eenk::Paragraph &paragraph,
+                                     int imageHeight) {
+  if (paragraph.isImage) {
+    WrappedLine wl;
+    wl.isOld = paragraph.isOld;
+    wl.isImage = true;
+    wl.imagePath = paragraph.imagePath;
+    wl.imageHeight = imageHeight > 0 ? imageHeight : 280;
+    wl.endOfParagraph = true;
+    _wrappedLines.push_back(std::move(wl));
+    return;
+  }
+
+  if (paragraph.runs.empty()) {
+    WrappedLine wl;
+    wl.isOld = paragraph.isOld;
+    wl.endOfParagraph = true;
+    _wrappedLines.push_back(std::move(wl));
+    return;
+  }
+
+  std::vector<TextRun> runs;
+  runs.reserve(paragraph.runs.size());
+  for (const auto &r : paragraph.runs) {
+    runs.emplace_back(r.text, toEpdStyle(r.style));
+  }
+
+  GfxRenderer *renderer = _display.getRenderer();
+  if (renderer) {
+    int marginX = _settings.marginPx;
+    int narrativeWidth = _display.getWidth() - (2 * marginX);
+    auto wraps = renderer->wrapRichText(FONT_NARRATIVE, runs, narrativeWidth, 100);
+    for (size_t i = 0; i < wraps.size(); ++i) {
+      WrappedLine wl;
+      wl.block = std::move(wraps[i]);
+      wl.isOld = paragraph.isOld;
+      wl.endOfParagraph = (i + 1 == wraps.size());
+      _wrappedLines.push_back(std::move(wl));
+    }
+  } else {
+    WrappedLine wl;
+    wl.block.runs = std::move(runs);
+    wl.isOld = paragraph.isOld;
+    wl.endOfParagraph = true;
+    _wrappedLines.push_back(std::move(wl));
+  }
+}
+
 void InkDisplayManager::popOldestLine() {
   if (!_wrappedLines.empty()) {
     _wrappedLines.pop_front();
@@ -603,83 +664,31 @@ std::vector<int> InkDisplayManager::getLineStartOffsets() const {
 }
 
 int InkDisplayManager::snapDownToLine(int rawTarget) const {
-  GfxRenderer *renderer = _display.getRenderer();
-  if (!renderer) {
+  if (!_display.getRenderer()) {
     return rawTarget;
   }
-  std::vector<int> offsets = getLineStartOffsets();
-  if (offsets.empty()) {
-    return rawTarget;
-  }
-  int total = offsets.back();
-  if (rawTarget < 0 || rawTarget > total) {
-    return rawTarget;
-  }
-  for (size_t i = 0; i < offsets.size(); ++i) {
-    if (offsets[i] >= rawTarget) {
-      return offsets[i];
-    }
-  }
-  return rawTarget;
+  return eenk::snapDownToLine(getLineStartOffsets(), rawTarget);
 }
 
 int InkDisplayManager::snapUpToLine(int rawTarget) const {
-  GfxRenderer *renderer = _display.getRenderer();
-  if (!renderer) {
+  if (!_display.getRenderer()) {
     return rawTarget;
   }
-  std::vector<int> offsets = getLineStartOffsets();
-  if (offsets.empty()) {
-    return rawTarget;
-  }
-  int total = offsets.back();
-  if (rawTarget < 0 || rawTarget > total) {
-    return rawTarget;
-  }
-  int best = offsets[0];
-  for (size_t i = 0; i < offsets.size(); ++i) {
-    if (offsets[i] <= rawTarget) {
-      best = offsets[i];
-    } else {
-      break;
-    }
-  }
-  return best;
+  return eenk::snapUpToLine(getLineStartOffsets(), rawTarget);
 }
 
 void InkDisplayManager::pushPageHistory(int scrollY) {
-  if (_pageHistoryCount >= kMaxPageHistory) {
-    for (size_t i = 1; i < kMaxPageHistory; ++i) {
-      _pageHistory[i - 1] = _pageHistory[i];
-    }
-    _pageHistoryCount = kMaxPageHistory - 1;
-  }
-  _pageHistory[_pageHistoryCount++] = scrollY;
+  _pageHistory.push(scrollY);
 }
 
 bool InkDisplayManager::popPageHistory(int &out) {
-  if (_pageHistoryCount == 0) {
-    return false;
-  }
-  out = _pageHistory[--_pageHistoryCount];
-  return true;
+  return _pageHistory.pop(out);
 }
 
-void InkDisplayManager::clearPageHistory() { _pageHistoryCount = 0; }
+void InkDisplayManager::clearPageHistory() { _pageHistory.clear(); }
 
 void InkDisplayManager::adjustPageHistory(int delta) {
-  if (delta == 0 || _pageHistoryCount == 0) {
-    return;
-  }
-  int avail = getAvailableHeight();
-  size_t writeIdx = 0;
-  for (size_t i = 0; i < _pageHistoryCount; ++i) {
-    int v = _pageHistory[i] + delta;
-    if (v > -avail) {
-      _pageHistory[writeIdx++] = v;
-    }
-  }
-  _pageHistoryCount = writeIdx;
+  _pageHistory.adjust(delta, getAvailableHeight());
 }
 
 int InkDisplayManager::computeNextPageTop() const {
@@ -692,77 +701,34 @@ int InkDisplayManager::computeNextPageTop() const {
   GfxRenderer *renderer = _display.getRenderer();
   int avail = getAvailableHeight();
   if (!renderer || avail <= 0) {
-    // Text-mode fallback
     int height = _display.getHeight();
     int step = height > 0 ? (height * 3 / 4) : 600;
     return std::min(_maxScrollY, _scrollY + step);
   }
 
-  int viewportBottom = _scrollY + avail;
   int lineH = renderer->getLineHeight(FONT_NARRATIVE);
-  std::vector<int> offsets = getLineStartOffsets();
-  size_t n = _wrappedLines.size();
-
-  // 1. Scan narrative lines for the first item not completely drawn in [scrollY, scrollY + avail].
-  for (size_t i = 0; i < n; ++i) {
-    const auto &w = _wrappedLines[i];
-    int drawH = w.isImage ? w.imageHeight : lineH;
-    if (drawH < 0) {
-      drawH = 0;
-    }
-    if (offsets[i] + drawH > viewportBottom) {
-      int nextTop = offsets[i];
-      if (nextTop <= _scrollY) {
-        // Single oversized item (e.g. tall image) fills viewport: step by avail.
-        return std::min(_maxScrollY, _scrollY + avail);
-      }
-      return std::min(_maxScrollY, nextTop);
-    }
+  std::vector<eenk::LineMetric> metrics;
+  metrics.reserve(_wrappedLines.size());
+  for (const auto &w : _wrappedLines) {
+    metrics.push_back({w.getHeight(renderer), w.isImage ? w.imageHeight : lineH});
   }
+  std::vector<int> offsets = eenk::buildLineStartOffsets(metrics);
 
-  // 2. All narrative lines fit above viewportBottom.
-  if (!_choicesRevealed) {
-    return _maxScrollY;
-  }
-
-  // 3. Revealed choices:
-  //    - Short choice list (<= avail): scroll down just enough (bottom-pinned) so choices
-  //      appear cleanly below the narrative without jumping to a lonely blank screen.
-  //    - Tall choice list (> avail): advance cleanly by whole choice blocks.
-  int narrativeEnd = offsets.empty() ? 0 : offsets.back();
+  eenk::ChoiceListMetrics choiceMetrics;
   if (_numChoices > 0) {
-    int choicesH = getChoicesHeight();
-    if (choicesH <= avail) {
-      int bottomPinned = std::max(0, narrativeEnd + choicesH - avail);
-      int target = std::max(_scrollY, bottomPinned);
-      return std::min(_maxScrollY, target);
-    }
-
     ChoiceLayout l = getChoiceLayout(renderer);
-    int choiceTop = narrativeEnd + l.marginY;
+    choiceMetrics.marginY = l.marginY;
+    choiceMetrics.choicePadding = l.choicePadding;
+    choiceMetrics.totalHeight = getChoicesHeight();
+    choiceMetrics.blockHeights.reserve(_numChoices);
     for (int i = 0; i < _numChoices; ++i) {
-      if (i > 0) {
-        choiceTop += l.choicePadding;
-      }
       int lines = std::max((size_t)1, _wrappedChoices[i].size());
-      int blockH = getChoiceBlockHeight(l, lines);
-      int choiceBottom = choiceTop + blockH;
-      if (choiceBottom > viewportBottom) {
-        if (i == 0 && _scrollY < narrativeEnd) {
-          return std::min(_maxScrollY, narrativeEnd);
-        }
-        if (choiceTop <= _scrollY) {
-          // Single oversized choice taller than viewport: step by avail.
-          return std::min(_maxScrollY, _scrollY + avail);
-        }
-        return std::min(_maxScrollY, choiceTop);
-      }
-      choiceTop = choiceBottom;
+      choiceMetrics.blockHeights.push_back(getChoiceBlockHeight(l, lines));
     }
-    return _scrollY;
   }
 
-  return _maxScrollY;
+  return eenk::computeNextPageTop(_scrollY, _maxScrollY, avail, _choicesRevealed,
+                                  metrics, offsets, choiceMetrics);
 }
 
 int InkDisplayManager::computePrevPageTop() const {
@@ -777,61 +743,29 @@ int InkDisplayManager::computePrevPageTop() const {
     return std::max(0, _scrollY - step);
   }
 
-  std::vector<int> offsets = getLineStartOffsets();
-  int narrativeEnd = offsets.empty() ? 0 : offsets.back();
-
-  // If scrolled inside a tall choice list past narrativeEnd, step up cleanly by choices.
-  if (_choicesRevealed && _numChoices > 0 && _scrollY > narrativeEnd) {
-    int ideal = _scrollY - avail;
-    if (ideal <= narrativeEnd) {
-      return narrativeEnd;
-    }
-    ChoiceLayout l = getChoiceLayout(renderer);
-    int choiceTop = narrativeEnd + l.marginY;
-    for (int i = 0; i < _numChoices; ++i) {
-      if (i > 0) {
-        choiceTop += l.choicePadding;
-      }
-      if (choiceTop >= ideal && choiceTop < _scrollY) {
-        return choiceTop;
-      }
-      int lines = std::max((size_t)1, _wrappedChoices[i].size());
-      choiceTop += getChoiceBlockHeight(l, lines);
-    }
-    return std::max(narrativeEnd, ideal);
-  }
-
-  // Find the last narrative line starting strictly before _scrollY so that it
-  // lands cleanly inside the bottom of the previous page (zero dropped lines).
   int lineH = renderer->getLineHeight(FONT_NARRATIVE);
-  int targetBottom = _scrollY;
-  for (size_t i = _wrappedLines.size(); i > 0; --i) {
-    size_t idx = i - 1;
-    if (offsets[idx] < _scrollY) {
-      const auto &w = _wrappedLines[idx];
-      int drawH = w.isImage ? w.imageHeight : lineH;
-      if (drawH < 0) {
-        drawH = 0;
-      }
-      targetBottom = offsets[idx] + drawH;
-      break;
+  std::vector<eenk::LineMetric> metrics;
+  metrics.reserve(_wrappedLines.size());
+  for (const auto &w : _wrappedLines) {
+    metrics.push_back({w.getHeight(renderer), w.isImage ? w.imageHeight : lineH});
+  }
+  std::vector<int> offsets = eenk::buildLineStartOffsets(metrics);
+
+  eenk::ChoiceListMetrics choiceMetrics;
+  if (_numChoices > 0) {
+    ChoiceLayout l = getChoiceLayout(renderer);
+    choiceMetrics.marginY = l.marginY;
+    choiceMetrics.choicePadding = l.choicePadding;
+    choiceMetrics.totalHeight = getChoicesHeight();
+    choiceMetrics.blockHeights.reserve(_numChoices);
+    for (int i = 0; i < _numChoices; ++i) {
+      int lines = std::max((size_t)1, _wrappedChoices[i].size());
+      choiceMetrics.blockHeights.push_back(getChoiceBlockHeight(l, lines));
     }
   }
 
-  int ideal = targetBottom - avail;
-  if (ideal <= 0) {
-    return 0;
-  }
-  for (size_t i = 0; i < offsets.size(); ++i) {
-    if (offsets[i] >= ideal) {
-      if (offsets[i] < _scrollY) {
-        return offsets[i];
-      }
-      break;
-    }
-  }
-  // Oversized single line/image immediately above _scrollY: pixel step up.
-  return std::max(0, _scrollY - avail);
+  return eenk::computePrevPageTop(_scrollY, avail, _choicesRevealed, metrics,
+                                  offsets, choiceMetrics);
 }
 
 void InkDisplayManager::pageDown() {

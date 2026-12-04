@@ -9,6 +9,8 @@
 
 #include "GfxRenderer.h"
 #include "InkRichTextParser.h"
+#include <eenk/EenkIo.h>
+#include <eenk/EenkTags.h>
 #include "os/AppSettings.h"
 #include "ui/ImageWidget.h"
 #include "ui/QuickMenuWidget.h"
@@ -38,14 +40,7 @@ InkEngine::InkEngine(IDisplay &display, IInput &input, IStorage &storage)
 InkEngine::~InkEngine() {}
 
 static uint32_t computeCrc32(const unsigned char *data, size_t length) {
-  uint32_t crc = 0xFFFFFFFF;
-  for (size_t i = 0; i < length; ++i) {
-    crc ^= data[i];
-    for (int j = 0; j < 8; ++j) {
-      crc = (crc >> 1) ^ (0xEDB88320 & -(crc & 1));
-    }
-  }
-  return ~crc;
+  return eenk::crc32(data, length);
 }
 
 #ifdef PLATFORM_NATIVE
@@ -165,37 +160,7 @@ bool InkEngine::loadSnapshot(const unsigned char *data, std::size_t length) {
 }
 
 bool InkEngine::parseCheckpointTag(const char *rawTag, std::string &outTitle) {
-  if (!rawTag)
-    return false;
-  while (*rawTag == ' ' || *rawTag == '\t')
-    rawTag++;
-
-  size_t prefixLen = 0;
-  if (strncasecmp(rawTag, "CHECKPOINT", 10) == 0) {
-    prefixLen = 10;
-  } else if (strncasecmp(rawTag, "CHAPTER", 7) == 0) {
-    prefixLen = 7;
-  }
-
-  if (prefixLen == 0)
-    return false;
-
-  const char *after = rawTag + prefixLen;
-  while (*after == ' ' || *after == '\t')
-    after++;
-  if (*after == ':') {
-    after++;
-    while (*after == ' ' || *after == '\t')
-      after++;
-  }
-  std::string t(after);
-  while (!t.empty() &&
-         (t.back() == ' ' || t.back() == '\t' || t.back() == '\r' ||
-          t.back() == '\n')) {
-    t.pop_back();
-  }
-  outTitle = t;
-  return true;
+  return eenk::parseCheckpointTag(rawTag, outTitle);
 }
 
 bool InkEngine::choose(size_t index) {
@@ -406,17 +371,7 @@ void InkEngine::tickRunningText() {
     }
 
     if (line) {
-      std::string s(line);
-      if (!s.empty() && s.back() == '\n') {
-        s.pop_back();
-      }
-      size_t first = s.find_first_not_of(" \t\r\n");
-      if (first == std::string::npos) {
-        s.clear();
-      } else {
-        size_t last = s.find_last_not_of(" \t\r\n");
-        s = s.substr(first, (last - first + 1));
-      }
+      std::string s = eenk::trimWhitespace(line);
 
       bool hasImage = false;
       std::string imagePath = "";
@@ -424,23 +379,13 @@ void InkEngine::tickRunningText() {
       std::string checkpointTitle = "";
 
       auto processTag = [&](const char *rawTag) {
-        if (!rawTag)
-          return;
-        while (*rawTag == ' ' || *rawTag == '\t')
-          rawTag++;
-
-        if (strncasecmp(rawTag, "IMAGE:", 6) == 0) {
-          const char *pathStr = rawTag + 6;
-          while (*pathStr == ' ' || *pathStr == '\t')
-            pathStr++;
+        eenk::ParsedTag pt = eenk::parseTag(rawTag);
+        if (pt.kind == eenk::TagKind::Image) {
           hasImage = true;
-          imagePath = pathStr;
-        } else {
-          std::string title;
-          if (parseCheckpointTag(rawTag, title)) {
-            hasCheckpointTag = true;
-            checkpointTitle = title;
-          }
+          imagePath = std::move(pt.value);
+        } else if (pt.kind == eenk::TagKind::Checkpoint) {
+          hasCheckpointTag = true;
+          checkpointTitle = std::move(pt.value);
         }
       };
 

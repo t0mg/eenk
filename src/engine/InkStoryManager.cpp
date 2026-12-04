@@ -37,25 +37,6 @@ static uint32_t generateRandomSeed() {
 }
 #endif
 
-// FNV-1a hash function
-static constexpr uint32_t fnv1a_32(const char* s, size_t count) {
-    uint32_t hash = 2166136261u;
-    for (size_t i = 0; i < count; ++i) {
-        hash ^= static_cast<uint8_t>(s[i]);
-        hash *= 16777619u;
-    }
-    return hash;
-}
-
-static inline uint32_t fnv1a_32(const char* s) {
-    uint32_t hash = 2166136261u;
-    while (*s) {
-        hash ^= static_cast<uint8_t>(*s++);
-        hash *= 16777619u;
-    }
-    return hash;
-}
-
 InkStoryManager::InkStoryManager(IStorage& storage) : _storage(storage) {
 }
 
@@ -109,31 +90,7 @@ bool InkStoryManager::loadStory(const char* path, StoryMetadata& outMeta, std::s
     }
 
     printf("[InkStoryManager] Story loaded — %zu bytes\n", size);
-
-    char storyBase[64] = {};
-    const char* lastSlash = strrchr(path, '/');
-#ifdef _WIN32
-    const char* lastBackslash = strrchr(path, '\\');
-    if (lastBackslash > lastSlash)
-        lastSlash = lastBackslash;
-#endif
-    const char* fname = lastSlash ? lastSlash + 1 : path;
-    strncpy(storyBase, fname, sizeof(storyBase) - 1);
-    char* dot = strrchr(storyBase, '.');
-    if (dot)
-        *dot = '\0';
-    outStoryBase = storyBase;
-
-    char storyDir[512] = {};
-    if (lastSlash) {
-        size_t dirLen = lastSlash - path;
-        if (dirLen < sizeof(storyDir)) {
-            strncpy(storyDir, path, dirLen);
-            storyDir[dirLen] = '\0';
-        }
-    }
-    outStoryDir = storyDir;
-
+    eenk::parseStoryPath(path, outStoryBase, outStoryDir);
     return true;
 }
 #else
@@ -160,32 +117,7 @@ bool InkStoryManager::loadStory(const unsigned char* data, std::size_t size, con
     }
 
     printf("[InkStoryManager] Story loaded from memory — %zu bytes\n", size);
-
-    char storyBase[64] = {};
-    char storyDir[512] = {};
-    if (storyPath && storyPath[0]) {
-        const char* lastSlash = strrchr(storyPath, '/');
-#ifdef _WIN32
-        const char* lastBackslash = strrchr(storyPath, '\\');
-        if (lastBackslash > lastSlash)
-            lastSlash = lastBackslash;
-#endif
-        if (lastSlash) {
-            size_t dirLen = lastSlash - storyPath;
-            if (dirLen < sizeof(storyDir)) {
-                strncpy(storyDir, storyPath, dirLen);
-                storyDir[dirLen] = '\0';
-            }
-        }
-        const char* fname = lastSlash ? lastSlash + 1 : storyPath;
-        strncpy(storyBase, fname, sizeof(storyBase) - 1);
-        char* dot = strrchr(storyBase, '.');
-        if (dot)
-            *dot = '\0';
-    }
-    outStoryBase = storyBase;
-    outStoryDir = storyDir;
-
+    eenk::parseStoryPath(storyPath, outStoryBase, outStoryDir);
     return true;
 }
 #endif
@@ -320,69 +252,47 @@ bool InkStoryManager::loadSnapshot(const unsigned char* data, std::size_t length
     return true;
 }
 
+namespace {
+class SdFileReaderAdapter final : public eenk::IReader {
+    SdFile& _file;
+public:
+    explicit SdFileReaderAdapter(SdFile& f) : _file(f) {}
+    size_t read(void* dest, size_t size) override {
+        return _file.read(static_cast<uint8_t*>(dest), size);
+    }
+    bool seek(size_t offset) override { return _file.seek(offset); }
+    size_t tell() const override { return _file.position(); }
+    size_t size() const override { return _file.size(); }
+};
+} // namespace
+
 void InkStoryManager::loadMediaSidecar(bool hasMediaFlag, const char* storyPath) {
-    _mediaDict.clear();
+    _mediaIndex.clear();
     if (!hasMediaFlag || !storyPath || !storyPath[0])
         return;
     if (_mediaFile)
         _mediaFile.close();
 
-    char mediaPath[512] = {};
-    snprintf(mediaPath, sizeof(mediaPath), "%s", storyPath);
-    char* dot = strrchr(mediaPath, '.');
-    if (dot) {
-        strcpy(dot, ".media");
-    } else {
-        strcat(mediaPath, ".media");
-    }
-
-    _mediaFile = SDCardManager::getInstance().openFile(mediaPath);
+    std::string mediaPath = eenk::mediaPathForStory(storyPath);
+    _mediaFile = SDCardManager::getInstance().openFile(mediaPath.c_str());
     if (!_mediaFile) {
-        printf("[InkStoryManager] Media sidecar expected but not found at %s\n", mediaPath);
+        printf("[InkStoryManager] Media sidecar expected but not found at %s\n", mediaPath.c_str());
         return;
     }
 
-    uint8_t magic[4];
-    if (_mediaFile.read(magic, 4) != 4 || memcmp(magic, "ENKM", 4) != 0) {
+    SdFileReaderAdapter reader(_mediaFile);
+    if (!_mediaIndex.load(reader)) {
         printf("[InkStoryManager] Media sidecar has invalid magic\n");
         return;
     }
 
-    uint32_t count = 0;
-    if (_mediaFile.read(reinterpret_cast<uint8_t*>(&count), 4) != 4)
-        return;
-
-    for (uint32_t i = 0; i < count; i++) {
-        uint8_t buf[20];
-        if (_mediaFile.read(buf, 20) != 20)
-            break;
-
-        uint32_t hash = buf[0] | (buf[1] << 8) | (buf[2] << 16) | (buf[3] << 24);
-        ImageMeta meta;
-        meta.offset = buf[4] | (buf[5] << 8) | (buf[6] << 16) | (buf[7] << 24);
-        meta.size = buf[8] | (buf[9] << 8) | (buf[10] << 16) | (buf[11] << 24);
-        meta.width = buf[12] | (buf[13] << 8) | (buf[14] << 16) | (buf[15] << 24);
-        meta.height = buf[16] | (buf[17] << 8) | (buf[18] << 16) | (buf[19] << 24);
-        _mediaDict[hash] = meta;
-    }
-
-    printf("[InkStoryManager] Loaded %zu media dictionary entries\n", _mediaDict.size());
+    printf("[InkStoryManager] Loaded %zu media dictionary entries\n", _mediaIndex.size());
 }
 
 bool InkStoryManager::getImageMeta(const char* imagePath, ImageMeta& outMeta) const {
-    uint32_t hash = fnv1a_32(imagePath);
-    auto it = _mediaDict.find(hash);
-    if (it != _mediaDict.end()) {
-        outMeta = it->second;
-        return true;
-    }
-    return false;
+    return _mediaIndex.lookup(imagePath, outMeta);
 }
 
 int InkStoryManager::getImageHeight(const char* imagePath) const {
-    ImageMeta meta;
-    if (getImageMeta(imagePath, meta)) {
-        return meta.height;
-    }
-    return 280; // fallback
+    return _mediaIndex.getImageHeight(imagePath);
 }

@@ -1,0 +1,10 @@
+{
+  "name": "EenkCore",
+  "version": "1.0.0",
+  "description": "Freestanding interactive fiction engine core shared between eenk firmware and CrossPlay",
+  "license": "MIT",
+  "build": {
+    "srcDir": "src",
+    "includeDir": "src"
+  }
+}

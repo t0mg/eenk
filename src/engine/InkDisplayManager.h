@@ -7,6 +7,8 @@
 #include <vector>
 #include <string>
 #include <TextBlock.h>
+#include <eenk/EenkMarkup.h>
+#include <eenk/EenkPager.h>
 #include <runner.h>
 
 class InkStoryManager;
@@ -58,6 +60,7 @@ public:
     // Adjusts scrollY, maxScrollY, and page history so viewport stays stable.
     void trimScrolledAbove(size_t targetLines = kHistoryTargetLines);
     void addWrappedLine(const WrappedLine& line);
+    void addParagraph(const eenk::Paragraph& paragraph, int imageHeight = 0);
     void popOldestLine();
     size_t getHistorySize() const { return _wrappedLines.size(); }
     std::deque<WrappedLine>& getHistory() { return _wrappedLines; }
@@ -149,14 +152,13 @@ private:
     int   _selectedChoice   = 0;
     int   _blinkingChoice   = -1;
 
-    static constexpr size_t kMaxPageHistory = 32;
+    static constexpr size_t kMaxPageHistory = eenk::PageHistory::kMaxEntries;
     int _scrollY = 0;
     int _maxScrollY = 0;
     // Fixed-size back-stack of visited page-top scrollY values for exact UP return
     // (zero heap allocations). Adjusted on trimScrolledAbove(); cleared on new turn
     // or font/margin change.
-    int _pageHistory[kMaxPageHistory] = {};
-    size_t _pageHistoryCount = 0;
+    eenk::PageHistory _pageHistory;
 
     bool _choicesRevealed = true;
 

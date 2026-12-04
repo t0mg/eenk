@@ -4775,6 +4775,21 @@ int main(int argc, char **argv) {
   RUN_TEST(test_serial_server_disk_errors_and_space_checks);
   RUN_TEST(test_serial_server_spaces_in_path_list_download_delete);
   RUN_TEST(test_serial_server_timeout_blank_lines_and_invalid_chunk_size);
+
+  // Freestanding EenkCore library tests (test_eenk_core.cpp)
+  extern void test_eenk_core_markup_and_tags();
+  extern void test_eenk_core_meta_and_media_index();
+  extern void test_eenk_core_package_planner();
+  extern void test_eenk_core_pager();
+  extern void test_eenk_core_save_store_enk3_and_enk2_upgrade();
+  extern void test_eenk_core_story_runner();
+
+  RUN_TEST(test_eenk_core_markup_and_tags);
+  RUN_TEST(test_eenk_core_meta_and_media_index);
+  RUN_TEST(test_eenk_core_package_planner);
+  RUN_TEST(test_eenk_core_pager);
+  RUN_TEST(test_eenk_core_save_store_enk3_and_enk2_upgrade);
+  RUN_TEST(test_eenk_core_story_runner);
 #endif
   UNITY_END();
   return 0;
