@@ -5,7 +5,7 @@
     "baseUrl": "https://t0mg.github.io/eenk",
     "repo": "t0mg/eenk",
     "githubUrl": "https://github.com/t0mg/eenk",
-    "metricsEndpoint": "https://eenk-metrics.tom-1bb.workers.dev"
+    "metricsEndpoint": "https://eenk-metrics.tom-1bb.workers.dev/e"
   },
   "nav": [
     {
