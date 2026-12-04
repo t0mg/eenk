@@ -20,11 +20,8 @@
   <link rel="shortcut icon" href="{{ASSET_ROOT}}assets/favicon.ico" />
   <link rel="apple-touch-icon" href="{{ASSET_ROOT}}assets/apple-touch-icon.png" />
 
-  <!-- Preconnect for Google Fonts -->
-  <link rel="preconnect" href="https://fonts.googleapis.com" />
-  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-
-  <!-- Design System -->
+  <!-- Design System & Self-Hosted Fonts -->
+  <link rel="stylesheet" href="{{ASSET_ROOT}}assets/fonts/fonts.css" />
   <link rel="stylesheet" href="{{ASSET_ROOT}}assets/fonts/material-symbols-outlined.css" />
   <link rel="stylesheet" href="{{ASSET_ROOT}}assets/css/common.css" />
   <link rel="stylesheet" href="{{ASSET_ROOT}}assets/css/style.css" />
@@ -113,6 +110,65 @@
           moduleIframe.src = baseSrc + window.location.search;
         }
       }
+
+      // ── Privacy-first anonymous metrics (no cookies, no personal data) ──
+      const METRICS_ENDPOINT = '{{METRICS_ENDPOINT}}';
+      const PAGE_ID = '{{PAGE_ID}}';
+
+      function sendMetric(event, dim1, dim2, dim3) {
+        const host = window.location.hostname;
+        if (!METRICS_ENDPOINT || !host || host === 'localhost' || host === '127.0.0.1') return;
+        const body = JSON.stringify({
+          e: event,
+          d1: dim1 || '',
+          d2: dim2 || '',
+          d3: dim3 || ''
+        });
+        try {
+          if (navigator.sendBeacon) {
+            navigator.sendBeacon(METRICS_ENDPOINT, body);
+          } else {
+            fetch(METRICS_ENDPOINT, {
+              method: 'POST',
+              headers: { 'Content-Type': 'text/plain;charset=UTF-8' },
+              body,
+              keepalive: true
+            }).catch(() => { });
+          }
+        } catch (_) { }
+      }
+
+      // Record anonymous page view
+      sendMetric('pageview', PAGE_ID);
+
+      // Track catalog story install/action clicks and GitHub Releases link clicks
+      document.addEventListener('click', function (e) {
+        const storyBtn = e.target.closest('[data-metric-story]');
+        if (storyBtn) {
+          sendMetric(
+            'story_catalog_click',
+            storyBtn.getAttribute('data-metric-story') || '',
+            storyBtn.getAttribute('data-metric-action') || 'install'
+          );
+        }
+
+        const link = e.target.closest('a[href]');
+        if (link) {
+          const href = link.getAttribute('href') || '';
+          const relMatch = href.match(/^https?:\/\/github\.com\/t0mg\/([a-zA-Z0-9._-]+)\/releases(?:\/|$)/i);
+          if (relMatch) {
+            sendMetric('release_click', relMatch[1].toLowerCase(), PAGE_ID);
+          }
+        }
+      });
+
+      // Forward metrics emitted by embedded Flasher / Device Manager iframes
+      window.addEventListener('message', function (e) {
+        if (e.origin !== window.location.origin) return;
+        if (e.data && e.data.type === 'eenk-metric' && typeof e.data.e === 'string') {
+          sendMetric(e.data.e, e.data.d1, e.data.d2, e.data.d3);
+        }
+      });
     })();
   </script>
   </body>

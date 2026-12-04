@@ -48,6 +48,14 @@ if (IS_IFRAME) {
   document.body.classList.add('iframe-embed');
 }
 
+/** Emit anonymous metric to parent GH Pages frame (no-op in Electron or standalone). */
+function emitMetric(e, d1 = '', d2 = '', d3 = '') {
+  if (IS_ELECTRON || !IS_IFRAME) return;
+  try {
+    window.parent.postMessage({ type: 'eenk-metric', e, d1, d2, d3 }, window.location.origin);
+  } catch (_) { }
+}
+
 /* ── State ──────────────────────────────────────────────────────── */
 const state = {
   step: 1,
@@ -375,6 +383,9 @@ async function startFlash() {
     }
     flashDone.style.display = '';
 
+    const metricRelease = (state.mode === 'crosspoint' || state.mode === 'backup') ? '' : (state.releaseTag || '');
+    emitMetric('flash_complete', state.target || '', state.mode || '', metricRelease);
+
     await closePort();
     portBadge.textContent = 'Not connected';
     portBadge.classList.remove('connected');
@@ -382,6 +393,8 @@ async function startFlash() {
     disconnectBtn.style.display = 'none';
 
   } catch (err) {
+    const metricRelease = (state.mode === 'crosspoint' || state.mode === 'backup') ? '' : (state.releaseTag || '');
+    emitMetric('flash_error', state.target || '', state.mode || '', metricRelease);
     log(`${mi('error')} ${state.mode === 'backup' ? 'Backup' : 'Flash'} failed: ${err.message}`, 'error');
     console.error(err);
     flashBtn.disabled = false;
@@ -628,4 +641,14 @@ if (IS_ELECTRON) {
     document.body.prepend(warning);
     connectBtn.disabled = true;
   }
+  // Track clicks on GitHub Releases links inside the Flasher iframe
+  document.addEventListener('click', (ev) => {
+    const link = ev.target.closest('a[href]');
+    if (!link) return;
+    const href = link.getAttribute('href') || '';
+    const relMatch = href.match(/^https?:\/\/github\.com\/t0mg\/([a-zA-Z0-9._-]+)\/releases(?:\/|$)/i);
+    if (relMatch) {
+      emitMetric('release_click', relMatch[1].toLowerCase(), 'flasher');
+    }
+  });
 })();

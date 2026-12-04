@@ -217,14 +217,18 @@ function generateCatalogGrid(catalogJsonPath) {
 
     let installBtn = '';
     if (hasFiles) {
-      installBtn = `<a href="../device-manager/?story=${encodeURIComponent(slug)}" class="btn btn-primary" style="text-decoration:none;">
+      installBtn = `<a href="../device-manager/?story=${encodeURIComponent(slug)}" data-metric-story="${slug}" data-metric-action="install" class="btn btn-primary" style="text-decoration:none;">
         <span class="material-symbols-outlined">bolt</span>
         <span class="btn-label">Install</span>
       </a>`;
     } else if (customAction) {
       const actionIcon = customAction.icon || 'bolt';
       const externalAttrs = /^https?:\/\//i.test(customAction.href) ? ' target="_blank" rel="noopener noreferrer"' : '';
-      installBtn = `<a href="${customAction.href}"${externalAttrs} class="btn btn-primary" style="text-decoration:none;">
+      let actionHref = customAction.href;
+      if (actionHref.startsWith('../device-manager/?') && !actionHref.includes('catalog=')) {
+        actionHref += `&catalog=${encodeURIComponent(slug)}`;
+      }
+      installBtn = `<a href="${actionHref}"${externalAttrs} data-metric-story="${slug}" data-metric-action="action" class="btn btn-primary" style="text-decoration:none;">
         <span class="material-symbols-outlined">${actionIcon}</span>
         <span class="btn-label">${customAction.label}</span>
       </a>`;
@@ -359,14 +363,17 @@ async function build() {
 
     // Inject into template
     const description = site.description;
+    const metricsEndpoint = process.env.METRICS_ENDPOINT || site.metricsEndpoint || '';
     let html = templateHtml
       .replaceAll('{{BODY_CLASS}}', bodyClass)
+      .replaceAll('{{PAGE_ID}}', page.id)
       .replaceAll('{{PAGE_TITLE}}', page.title)
       .replaceAll('{{PAGE_DESCRIPTION}}', description)
       .replaceAll('{{CANONICAL_URL}}', canonicalUrl(outFile))
       .replaceAll('{{ASSET_ROOT}}', assetPfx)
       .replaceAll('{{SITE_ROOT}}', assetPfx)
       .replaceAll('{{GITHUB_URL}}', site.githubUrl)
+      .replaceAll('{{METRICS_ENDPOINT}}', metricsEndpoint)
       .replaceAll('{{NAV_ITEMS}}', navItems)
       .replaceAll('{{PAGE_CONTENT}}', bodyHtml);
 

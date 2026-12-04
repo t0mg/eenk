@@ -27,6 +27,14 @@ const HAS_FS_API = IS_ELECTRON && typeof window.api?.fs !== 'undefined';
 if (IS_ELECTRON) document.body.classList.add('electron-embed');
 if (IS_IFRAME) document.body.classList.add('iframe-embed');
 
+/** Emit anonymous metric to parent GH Pages frame (no-op in Electron or standalone). */
+function emitMetric(e, d1 = '', d2 = '', d3 = '') {
+  if (IS_ELECTRON || !IS_IFRAME) return;
+  try {
+    window.parent.postMessage({ type: 'eenk-metric', e, d1, d2, d3 }, window.location.origin);
+  } catch (_) { }
+}
+
 /* ── State ──────────────────────────────────────────────────────── */
 const state = {
   isConnected: false,
@@ -41,8 +49,9 @@ const state = {
   currentTab: 'stories',
 
   // Preloaded Story State (from .eenk package, catalog, or drag-and-drop)
-  preloadedStory: null, // { title, author, compileTime, fontName, folderName, binData, binName, sidecars: [{name, data}], coverBitmap, coverImgUrl, rawBlobUrl, sourceFileName }
+  preloadedStory: null, // { title, author, compileTime, fontName, folderName, binData, binName, sidecars: [{name, data}], coverBitmap, coverImgUrl, rawBlobUrl, sourceFileName, catalogSlug, sourceKind }
   pendingExternalUrl: null,
+  pendingCatalogSlug: null,
   externalHost: null,
   uploadSuccess: null, // { title }
   isPreloadUploading: false,
@@ -570,10 +579,12 @@ async function unpackStoryPackage(buffer, originalFileName, rawBlobUrl = null) {
 }
 
 /** Inspects and loads an unpacked or raw .eenk / .zip package into preloaded state */
-async function loadPreloadedStoryPackage(buffer, originalFileName, rawBlobUrl = null) {
+async function loadPreloadedStoryPackage(buffer, originalFileName, rawBlobUrl = null, meta = {}) {
   try {
     setInspectProgress('Unpacking and verifying story package…', 30);
     const story = await unpackStoryPackage(buffer, originalFileName, rawBlobUrl);
+    story.catalogSlug = meta.catalogSlug || null;
+    story.sourceKind = meta.sourceKind || 'local';
     setState({ preloadedStory: story, uploadSuccess: null, error: null });
     hideInspectProgress();
   } catch (err) {
@@ -650,7 +661,9 @@ async function loadCatalogStory(slug) {
         coverBitmap,
         coverImgUrl,
         rawBlobUrl: null,
-        sourceFileName: `${slug}.eenk`
+        sourceFileName: `${slug}.eenk`,
+        catalogSlug: slug,
+        sourceKind: 'catalog'
       }
     });
 
@@ -699,24 +712,24 @@ function resolveCorsFriendlyUrl(urlStr) {
 }
 
 /** Handles external package URL with origin verification */
-async function handleExternalPackageUrl(urlStr) {
+async function handleExternalPackageUrl(urlStr, catalogSlug = null) {
   try {
     const resolved = resolveCorsFriendlyUrl(urlStr);
     const parsed = new URL(resolved.url, window.location.href);
     const isSameOrigin = parsed.origin === window.location.origin;
 
     if (!isSameOrigin) {
-      setState({ pendingExternalUrl: resolved.url, externalHost: resolved.host });
+      setState({ pendingExternalUrl: resolved.url, pendingCatalogSlug: catalogSlug || null, externalHost: resolved.host });
       return;
     }
 
-    await fetchAndInspectPackage(resolved.url);
+    await fetchAndInspectPackage(resolved.url, catalogSlug);
   } catch (err) {
     showError(`Invalid package URL: ${err.message}`);
   }
 }
 
-async function fetchAndInspectPackage(urlStr) {
+async function fetchAndInspectPackage(urlStr, catalogSlug = null) {
   try {
     const hostname = new URL(urlStr, window.location.href).hostname;
     setInspectProgress(`Downloading package from ${hostname}…`, 25);
@@ -728,7 +741,7 @@ async function fetchAndInspectPackage(urlStr) {
     const filename = urlStr.split(/[\\\/]/).pop() || 'story.eenk';
     const blob = new Blob([buf], { type: 'application/octet-stream' });
     const rawBlobUrl = URL.createObjectURL(blob);
-    await loadPreloadedStoryPackage(buf, filename, rawBlobUrl);
+    await loadPreloadedStoryPackage(buf, filename, rawBlobUrl, { catalogSlug, sourceKind: 'external' });
   } catch (err) {
     hideInspectProgress();
     showError(`Could not download story package: ${err.message}. If blocked by CORS, download the file directly and drop it here.`);
@@ -859,7 +872,7 @@ async function verifyUploadedFiles(dirPath, expectedItems) {
 
 /** Upload a .bin and optional sidecars with continuous proportional progress and post-upload verification. */
 async function executeUpload(binFile, binData, sidecars, options = {}) {
-  const { batchMode = false, labelPrefix = '' } = options;
+  const { batchMode = false, labelPrefix = '', fromPreload = false } = options;
   if (!state.isConnected || !protocol) {
     return { ok: false, title: binFile?.name || 'story', error: 'Device is not connected.' };
   }
@@ -938,6 +951,9 @@ async function executeUpload(binFile, binData, sidecars, options = {}) {
     if (!batchMode) {
       await refreshFiles();
       setState({ uploadSuccess: { title } });
+      if (!fromPreload) {
+        emitMetric('story_install', 'local', 'usb');
+      }
     }
     return { ok: true, title, folderName };
   } catch (e) {
@@ -975,9 +991,10 @@ async function executePreloadedUpload() {
   _isPreloadUploading = true;
   setState({ isPreloadUploading: true, error: null, uploadSuccess: null });
   try {
-    const { binName, binData, sidecars, title } = state.preloadedStory;
-    const result = await executeUpload({ name: binName }, binData, sidecars);
+    const { binName, binData, sidecars, title, catalogSlug, sourceKind } = state.preloadedStory;
+    const result = await executeUpload({ name: binName }, binData, sidecars, { fromPreload: true });
     if (result && result.ok) {
+      emitMetric('story_install', catalogSlug || sourceKind || 'local', 'usb');
       dismissPreloadedStory();
       setState({ uploadSuccess: { title } });
     }
@@ -1031,6 +1048,7 @@ async function executeBatchPackages(pkgFiles) {
 
       if (result.ok) {
         succeeded.push(result.title);
+        emitMetric('story_install', 'local', 'usb');
       } else {
         failed.push({ title: result.title, error: result.error });
       }
@@ -1213,16 +1231,26 @@ if (consentProceedBtn) {
   consentProceedBtn.addEventListener('click', async () => {
     if (state.pendingExternalUrl) {
       const url = state.pendingExternalUrl;
-      setState({ pendingExternalUrl: null, externalHost: null });
-      await fetchAndInspectPackage(url);
+      const catalogSlug = state.pendingCatalogSlug;
+      setState({ pendingExternalUrl: null, pendingCatalogSlug: null, externalHost: null });
+      await fetchAndInspectPackage(url, catalogSlug);
     }
   });
 }
 
 if (consentDismissBtn) {
   consentDismissBtn.addEventListener('click', () => {
-    setState({ pendingExternalUrl: null, externalHost: null });
+    setState({ pendingExternalUrl: null, pendingCatalogSlug: null, externalHost: null });
     cleanUrlParams();
+  });
+}
+
+if (preloadDownloadBtn) {
+  preloadDownloadBtn.addEventListener('click', () => {
+    if (state.preloadedStory) {
+      const { catalogSlug, sourceKind } = state.preloadedStory;
+      emitMetric('story_download', catalogSlug || sourceKind || 'local');
+    }
   });
 }
 
@@ -1538,7 +1566,8 @@ async function processQueryParams() {
     if (slug) await loadCatalogStory(slug);
   } else if (params.has('url')) {
     const url = params.get('url');
-    if (url) await handleExternalPackageUrl(url);
+    const catalogSlug = params.get('catalog') || null;
+    if (url) await handleExternalPackageUrl(url, catalogSlug);
   }
 }
 
