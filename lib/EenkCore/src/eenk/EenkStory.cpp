@@ -270,7 +270,8 @@ void StoryRunner::stepTurn(TurnResult& out,
 
       if (hasImage) {
         out.paragraphs.push_back(Paragraph::makeImage(std::move(imagePath), false));
-      } else if (!trimmed.empty()) {
+      }
+      if (!trimmed.empty()) {
         out.paragraphs.push_back(Paragraph::makeText(parseMarkup(trimmed.c_str()), false));
       }
 
