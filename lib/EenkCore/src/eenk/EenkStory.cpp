@@ -78,6 +78,10 @@ bool StoryRunner::loadFromBuffer(const uint8_t* data, size_t size, StoryMetadata
   }
   if (payloadSize == 0) return false;
 
+  // Keep payload pointers volatile across setjmp so -Wclobbered stays clean at -O1/-Os.
+  const uint8_t* volatile guardedPayload = payload;
+  volatile size_t guardedSize = payloadSize;
+
   ink::g_ink_has_jmp_buf = true;
   if (setjmp(ink::g_ink_jmp_buf) != 0) {
     ink::g_ink_has_jmp_buf = false;
@@ -85,7 +89,7 @@ bool StoryRunner::loadFromBuffer(const uint8_t* data, size_t size, StoryMetadata
     return false;
   }
 
-  _impl->story = ink::runtime::story::from_binary(payload, payloadSize, false);
+  _impl->story = ink::runtime::story::from_binary(guardedPayload, guardedSize, false);
   ink::g_ink_has_jmp_buf = false;
   if (!_impl->story) return false;
 
@@ -116,7 +120,7 @@ void StoryRunner::resetRunner() {
 bool StoryRunner::createFreshRunner(uint32_t rngSeed) {
   resetRunner();
   if (!_impl || !_impl->story) return false;
-  if (rngSeed == 0) rngSeed = 1337;
+  volatile uint32_t seed = (rngSeed == 0) ? 1337u : rngSeed;
 
   ink::g_ink_has_jmp_buf = true;
   if (setjmp(ink::g_ink_jmp_buf) != 0) {
@@ -128,7 +132,7 @@ bool StoryRunner::createFreshRunner(uint32_t rngSeed) {
   _impl->globals = _impl->story->new_globals();
   _impl->runner = _impl->story->new_runner(_impl->globals);
   if (_impl->runner) {
-    _impl->runner->set_rng_seed(rngSeed);
+    _impl->runner->set_rng_seed(seed);
   }
   ink::g_ink_has_jmp_buf = false;
   return static_cast<bool>(_impl->runner);
