@@ -60,7 +60,7 @@ function emitMetric(e, d1 = '', d2 = '', d3 = '') {
 const state = {
   step: 1,
   target: null,   // 'X3' | 'X4' | 'X4Pro'
-  mode: null,   // 'factory' | 'update' | 'crosspoint' | 'backup'
+  mode: null,   // 'install' | 'factory' | 'backup' | 'crosspoint'
   releaseTag: null,
   manifest: null,
   port: null,
@@ -115,6 +115,16 @@ const flashDone = $id('flash-done');
 const flashAgainBtn = $id('flash-again-btn');
 const summaryTarget = $id('summary-target');
 const summaryMode = $id('summary-mode');
+const slotConfirmBox = $id('slot-confirm-box');
+const slotConfirmHeading = $id('slot-confirm-heading-text');
+const confirmChoiceDualboot = $id('confirm-choice-dualboot');
+const confirmChoiceOverwrite = $id('confirm-choice-overwrite');
+const dualbootOptionTitle = $id('dualboot-option-title');
+const dualbootOptionDesc = $id('dualboot-option-desc');
+const overwriteOptionTitle = $id('overwrite-option-title');
+const overwriteOptionDesc = $id('overwrite-option-desc');
+const slotConfirmCancel = $id('slot-confirm-cancel');
+const slotConfirmProceed = $id('slot-confirm-proceed');
 
 /* ── Navigation ─────────────────────────────────────────────────── */
 function goToStep(n) {
@@ -178,7 +188,12 @@ step3Next.addEventListener('click', () => goToStep(4));
 /* ── Step 4: Render ─────────────────────────────────────────────── */
 function renderStep4() {
   summaryTarget.textContent = state.target || '—';
-  summaryMode.textContent = { factory: 'Factory Flash', update: 'Update', crosspoint: 'CrossPoint / Stock Restore', backup: 'Backup Full Flash' }[state.mode] || '—';
+  summaryMode.textContent = {
+    install: 'Install or Update eenk',
+    factory: 'Clean Install (Erase All)',
+    crosspoint: 'Restore Stock / CrossPoint',
+    backup: 'Backup Full Flash',
+  }[state.mode] || '—';
 
   const isCrosspoint = state.mode === 'crosspoint';
   const isBackup = state.mode === 'backup';
@@ -191,6 +206,8 @@ function renderStep4() {
   flashBtn.innerHTML = isBackup
     ? '<span class="material-symbols-outlined">download</span> Backup Now'
     : '<span class="material-symbols-outlined">bolt</span> Flash Now';
+
+  if (slotConfirmBox) slotConfirmBox.style.display = 'none';
 
   if (!isCrosspoint && !isBackup) {
     loadReleases();
@@ -345,6 +362,7 @@ async function startFlash() {
   flashBtn.disabled = true;
   step4Back.disabled = true;
   flashDone.style.display = 'none';
+  if (slotConfirmBox) slotConfirmBox.style.display = 'none';
   progressSection.style.display = '';
   flashLog.textContent = '';
 
@@ -355,12 +373,27 @@ async function startFlash() {
     const chip = await loader.main();
     log(`${mi('check_circle')} Chip detected: ${chip || 'connected'}`, 'info');
 
+    let cancelled = false;
     if (state.mode === 'crosspoint') {
       await flashCrosspoint(loader);
     } else if (state.mode === 'backup') {
       await backupFullFlash(loader);
     } else {
-      await flashFromManifest(loader);
+      const res = await flashFromManifest(loader);
+      if (res && res.cancelled) cancelled = true;
+    }
+
+    if (cancelled) {
+      progressBar.style.width = '0%';
+      progressLabel.textContent = 'Cancelled';
+      progressPct.textContent = '';
+      flashBtn.disabled = false;
+      await closePort();
+      portBadge.textContent = 'Not connected';
+      portBadge.classList.remove('connected');
+      connectBtn.style.display = '';
+      disconnectBtn.style.display = 'none';
+      return;
     }
 
     progressBar.style.width = '100%';
@@ -401,12 +434,30 @@ async function startFlash() {
   } finally {
     state.flashing = false;
     step4Back.disabled = false;
+    if (slotConfirmBox) slotConfirmBox.style.display = 'none';
     updateFlashButton();
   }
 }
 
-async function flashFromManifest(loader) {
-  // Load manifest if not cached
+async function readFlashWithRetry(loader, offset, size) {
+  let attempts = 0;
+  while (attempts < 3) {
+    try {
+      return await loader.readFlash(offset, size);
+    } catch (err) {
+      attempts++;
+      if (attempts >= 3) throw err;
+      log(`${mi('warning')} Read retry at 0x${offset.toString(16)} (${attempts}/3): ${err.message}`, 'info');
+      await new Promise(r => setTimeout(r, 200));
+    }
+  }
+}
+
+function normalizeChipName(name) {
+  return String(name || '').toLowerCase().replace(/[^a-z0-9]/g, '');
+}
+
+async function loadManifest() {
   if (!state.manifest) {
     log(`${mi('download')} Fetching manifest…`, 'info');
     let res = await fetch('../manifest.json').catch(() => null);
@@ -421,10 +472,254 @@ async function flashFromManifest(loader) {
     }
     state.manifest = await res.json();
   }
+  return state.manifest;
+}
 
-  const entry = state.manifest?.targets?.[state.target]?.[state.mode];
+function verifyChipMatchesEntry(loader, entry) {
+  const detectedChip = loader.chip?.CHIP_NAME;
+  if (!detectedChip || !entry?.chip) return;
+  const normDetected = normalizeChipName(detectedChip);
+  const normExpected = normalizeChipName(entry.chip);
+  if (normDetected && normExpected && !normDetected.startsWith(normExpected) && !normExpected.startsWith(normDetected)) {
+    throw new Error(
+      `Wrong hardware target selected: connected chip is ${detectedChip}, ` +
+      `but ${state.target} expects ${entry.chip.toUpperCase()}. Go back to Step 2 and select the right device.`
+    );
+  }
+}
+
+async function scanSlotKnownName(loader, partition, slotInfo, H) {
+  if (!slotInfo.needsSignatureScan) return slotInfo;
+  const scanLen = Math.min(H.KNOWN_FW_SCAN_SIZE, partition.size);
+  const chunkSize = 64 * 1024;
+  const buf = new Uint8Array(scanLen);
+  let offset = 0;
+  try {
+    while (offset < scanLen) {
+      const len = Math.min(chunkSize, scanLen - offset);
+      const chunk = await readFlashWithRetry(loader, partition.offset + offset, len);
+      buf.set(chunk, offset);
+      offset += len;
+    }
+    const detected = H.detectKnownFirmwareName(buf);
+    return detected ? H.applyKnownFirmwareName(slotInfo, detected) : slotInfo;
+  } catch (_) {
+    return slotInfo;
+  }
+}
+
+function promptSlotStrategy(previewPlan) {
+  return new Promise((resolve) => {
+    const otherName = previewPlan.detectedOtherShortName || 'Other firmware';
+
+    if (previewPlan.alreadyDualBoot) {
+      slotConfirmHeading.textContent = `Dual-boot detected (${otherName} + eenk)`;
+      dualbootOptionTitle.textContent = `Update eenk & keep ${otherName}`;
+      dualbootOptionDesc.textContent =
+        `Updates eenk while keeping ${otherName} installed. Switch anytime from Options → Switch Firmware.`;
+    } else {
+      slotConfirmHeading.textContent = `${otherName} detected`;
+      dualbootOptionTitle.textContent = `Dual-boot with ${otherName}`;
+      dualbootOptionDesc.textContent =
+        `Install eenk alongside ${otherName}. Switch back anytime from Options → Switch Firmware.`;
+    }
+
+    overwriteOptionTitle.textContent = `Overwrite ${otherName}`;
+    overwriteOptionDesc.textContent =
+      `Replace ${otherName} with eenk. Your SD card files are not affected.`;
+
+    const radios = slotConfirmBox.querySelectorAll('input[name="slot-strategy"]');
+    const syncSelectedClass = () => {
+      const checkedVal = slotConfirmBox.querySelector('input[name="slot-strategy"]:checked')?.value || 'dualboot';
+      confirmChoiceDualboot.classList.toggle('selected', checkedVal === 'dualboot');
+      confirmChoiceOverwrite.classList.toggle('selected', checkedVal === 'overwrite');
+    };
+
+    // Reset default selection to dual-boot
+    radios.forEach((r) => { r.checked = (r.value === 'dualboot'); });
+    syncSelectedClass();
+
+    const onRadioChange = () => syncSelectedClass();
+    radios.forEach((r) => r.addEventListener('change', onRadioChange));
+
+    const cleanup = (result) => {
+      radios.forEach((r) => r.removeEventListener('change', onRadioChange));
+      slotConfirmCancel.removeEventListener('click', onCancel);
+      slotConfirmProceed.removeEventListener('click', onProceed);
+      slotConfirmBox.style.display = 'none';
+      resolve(result);
+    };
+
+    const onCancel = () => cleanup(null);
+    const onProceed = () => {
+      const choice = slotConfirmBox.querySelector('input[name="slot-strategy"]:checked')?.value || 'dualboot';
+      cleanup(choice);
+    };
+
+    slotConfirmCancel.addEventListener('click', onCancel);
+    slotConfirmProceed.addEventListener('click', onProceed);
+
+    slotConfirmBox.style.display = '';
+    slotConfirmBox.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+  });
+}
+
+async function flashOtaInstall(loader, entry) {
+  const H = window.EenkOtaHelpers;
+  if (!H) {
+    throw new Error('Internal error: OTA helper module failed to load.');
+  }
+
+  // 1. Inspect device partition table, otadata, and both OTA slot headers.
+  setProgress(5, 'Inspecting device partitions…');
+  log(`${mi('search')} Reading partition table and OTA slots…`, 'info');
+
+  const partBuf = await readFlashWithRetry(loader, H.PARTITION_TABLE_OFFSET, H.PARTITION_TABLE_READ_SIZE);
+  const partTable = H.parsePartitionTable(partBuf);
+
+  const layoutCheck = H.validatePartitionLayout({ target: state.target, partTable });
+  if (!layoutCheck.ok) {
+    throw new Error(layoutCheck.error);
+  }
+
+  const otaDataBuf = await readFlashWithRetry(loader, partTable.otaData.offset, 2 * H.OTADATA_SECTOR_SIZE);
+  const otaState = H.parseOtaData(otaDataBuf);
+
+  const slot0Buf = await readFlashWithRetry(loader, partTable.ota0.offset, H.APP_DESC_PROBE_SIZE);
+  const slot1Buf = await readFlashWithRetry(loader, partTable.ota1.offset, H.APP_DESC_PROBE_SIZE);
+  let slot0 = H.parseAppDesc(slot0Buf);
+  let slot1 = H.parseAppDesc(slot1Buf);
+
+  if (slot0.needsSignatureScan || slot1.needsSignatureScan) {
+    setProgress(10, 'Identifying existing firmware…');
+    slot0 = await scanSlotKnownName(loader, partTable.ota0, slot0, H);
+    slot1 = await scanSlotKnownName(loader, partTable.ota1, slot1, H);
+  }
+
+  const s0Tag = otaState.activeOtaIdx === 0 ? ' [active]' : '';
+  const s1Tag = otaState.activeOtaIdx === 1 ? ' [active]' : '';
+  log(
+    `${mi('info')} Detected A/B layout: ${partTable.ota0.label} = ${slot0.displayName}${s0Tag} · ` +
+    `${partTable.ota1.label} = ${slot1.displayName}${s1Tag}`,
+    'info'
+  );
+
+  // 2. Preview install plan and ask user to confirm Dual-Boot vs Overwrite when another firmware is present.
+  const previewPlan = H.planOtaInstall({
+    target: state.target,
+    partTable,
+    otaState,
+    slot0,
+    slot1,
+    strategy: 'dualboot',
+  });
+  if (!previewPlan.ok) {
+    throw new Error(previewPlan.error);
+  }
+
+  let strategy = 'dualboot';
+  if (previewPlan.otherFirmwarePresent) {
+    setProgress(15, `Detected ${previewPlan.detectedOtherShortName}. Choose Dual-Boot or Overwrite below…`);
+    log(`${mi('help')} ${previewPlan.detectedOtherShortName} detected. Waiting for your confirmation…`, 'info');
+    const chosen = await promptSlotStrategy(previewPlan);
+    if (!chosen) {
+      log(`${mi('info')} Cancelled by user. Rebooting device…`, 'info');
+      await loader.hardReset();
+      return { cancelled: true };
+    }
+    strategy = chosen;
+  }
+
+  // 3. Download app-only firmware binary.
+  const { url } = entry.binaries[0];
+  log(`${mi('download')} Downloading eenk firmware…`, 'info');
+  const buffer = await fetchBinaryAsArrayBuffer(url, (pct) => {
+    setProgress(Math.round(15 + pct * 0.25), `Downloading firmware (${pct}%)…`);
+  });
+  const appBytes = new Uint8Array(buffer);
+
+  // 4. Finalize plan with exact binary size and chosen strategy.
+  const plan = H.planOtaInstall({
+    target: state.target,
+    partTable,
+    otaState,
+    slot0,
+    slot1,
+    appSize: appBytes.length,
+    strategy,
+  });
+  if (!plan.ok) {
+    throw new Error(plan.error);
+  }
+
+  const targetHex = `0x${plan.targetPartition.offset.toString(16)}`;
+  if (plan.reason === 'overwrite-other') {
+    log(
+      `${mi('bolt')} Overwriting ${plan.targetSlot.displayName} in ${plan.targetPartition.label} (${targetHex}) with eenk…`,
+      'info'
+    );
+  } else if (plan.reason === 'update-eenk-preserve-other') {
+    log(
+      `${mi('check_circle')} Updating eenk in ${plan.targetPartition.label} (${targetHex}), ` +
+      `preserving ${plan.otherDisplayName} in ${plan.otherPartition.label}.`,
+      'success'
+    );
+  } else if (plan.reason === 'install-empty-slot-dualboot' || plan.reason === 'install-inactive-dualboot') {
+    log(
+      `${mi('check_circle')} Installing eenk in ${plan.targetPartition.label} (${targetHex}), ` +
+      `preserving ${plan.otherDisplayName} in ${plan.otherPartition.label} (dual-boot).`,
+      'success'
+    );
+  } else {
+    log(`${mi('bolt')} Flashing eenk to ${plan.targetPartition.label} (${targetHex})…`, 'info');
+  }
+
+  const otaSectorBytes = H.buildOtaDataSector(plan.newSeq);
+  const fileArray = [
+    { data: loader.ui8ToBstr(appBytes), address: plan.targetPartition.offset },
+    { data: loader.ui8ToBstr(otaSectorBytes), address: plan.otaSectorAddr },
+  ];
+
+  // Weight progress by uncompressed byte size (handles compressed reportProgress cleanly).
+  const fileSizes = [appBytes.length, otaSectorBytes.length];
+  const totalBytes = fileSizes[0] + fileSizes[1];
+  const priorBytes = [0, fileSizes[0]];
+
+  log(`${mi('bolt')} Writing firmware and updating boot slot…`, 'info');
+  await loader.writeFlash({
+    fileArray,
+    flashSize: 'keep',
+    eraseAll: false,
+    compress: true,
+    reportProgress: (fileIdx, written, total) => {
+      const fileFrac = total > 0 ? Math.min(1, written / total) : 0;
+      const doneBytes = (priorBytes[fileIdx] || 0) + fileFrac * (fileSizes[fileIdx] || 0);
+      const frac = totalBytes > 0 ? Math.min(1, doneBytes / totalBytes) : 0;
+      const overall = Math.round(40 + frac * 60);
+      const label = fileIdx === 0
+        ? `Flashing eenk to ${plan.targetPartition.label} (${Math.round(fileFrac * 100)}%)…`
+        : 'Updating boot slot (otadata)…';
+      setProgress(Math.min(100, overall), label);
+    }
+  });
+
+  log(`${mi('check_circle')} eenk flashed to ${plan.targetPartition.label} and set as active boot slot.`, 'success');
+  await loader.hardReset();
+  return { cancelled: false };
+}
+
+async function flashFromManifest(loader) {
+  const manifest = await loadManifest();
+  const manifestMode = (state.mode === 'install') ? 'update' : state.mode;
+  const entry = manifest?.targets?.[state.target]?.[manifestMode];
   if (!entry || !entry.binaries?.length) {
-    throw new Error(`No binaries defined in manifest for ${state.target}/${state.mode}`);
+    throw new Error(`No binaries defined in manifest for ${state.target}/${manifestMode}`);
+  }
+
+  verifyChipMatchesEntry(loader, entry);
+
+  if (state.mode === 'install') {
+    return await flashOtaInstall(loader, entry);
   }
 
   const fileArray = [];
@@ -443,7 +738,7 @@ async function flashFromManifest(loader) {
     });
   }
 
-  log(`${mi('bolt')} Flashing binaries to device…`, 'info');
+  log(`${mi('bolt')} Erasing flash and writing factory image…`, 'info');
   await loader.writeFlash({
     fileArray,
     flashSize: 'keep',

@@ -6,7 +6,7 @@ Welcome to **eenk**, a custom firmware designed to run **Ink** interactive ficti
 > If you are interested in installing and using eenk rather than looking at firmware development, check out the [eenk website](https://t0mg.github.io/eenk/)!
 
 > [!NOTE]
-> **USB-Lock support (since v0.2.0)**: Because `eenk` now uses the same partition table as [Crosspoint](https://crosspointreader.com/), locked X3/X4/X4Pro devices with Crosspoint installed can flash `eenk` directly from the MicroSD card using the app-only `firmware.bin`.
+> **USB-Lock & Dual-Boot support (since v0.2.0)**: Because `eenk` shares the symmetric A/B partition table with [CrossPoint](https://crosspointreader.com/), both USB-unlocked and USB-locked X3/X4/X4 Pro devices can **dual-boot `eenk` alongside CrossPoint** (flashing `x3x4-firmware.bin` / `x4pro-firmware.bin` from MicroSD or via the OTA-aware Web Flasher) and switch back in ~1 second from **Options → Switch Firmware** or the **Story Menu**.
 
 This project supports the following build configurations managed via PlatformIO:
 - **`native`**: A desktop simulation of the runtime, using an 800x480 SDL2 graphical window to simulate the e-ink display for testing.

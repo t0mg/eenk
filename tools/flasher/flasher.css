@@ -321,12 +321,32 @@ body.electron-embed .flasher-main {
   line-height: 1;
 }
 
+.select-card .card-title-row {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-wrap: wrap;
+  gap: 0.45rem;
+}
+
 .select-card .card-title {
   font-family: var(--font-heading);
   font-size: 0.95rem;
   font-weight: 800;
   text-transform: uppercase;
   letter-spacing: 0.02em;
+}
+
+.card-badge {
+  font-family: var(--font-heading);
+  font-size: 0.65rem;
+  font-weight: 800;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  background: var(--color-accent);
+  color: #fff;
+  padding: 0.15rem 0.45rem;
+  line-height: 1.3;
 }
 
 .select-card .card-desc {
@@ -563,6 +583,97 @@ body.electron-embed .flash-log {
   padding: 0;
   list-style-position: inside;
   line-height: 1.75em;
+}
+
+/* ── Slot Detection / Dual-Boot Confirmation ────────────────── */
+.slot-confirm-box {
+  background: var(--color-bg);
+  border: var(--border);
+  box-shadow: var(--shadow-hard);
+  padding: 1.25rem 1.5rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.9rem;
+}
+
+.slot-confirm-box h3 {
+  font-family: var(--font-heading);
+  font-size: 0.9rem;
+  font-weight: 800;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: var(--color-bg);
+  background: var(--color-fg);
+  margin: -1.25rem -1.5rem 0 -1.5rem;
+  padding: 0.85rem 1.25rem;
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.slot-confirm-choices {
+  display: flex;
+  flex-direction: column;
+  gap: 0.65rem;
+}
+
+.confirm-choice {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.75rem;
+  padding: 0.85rem 1rem;
+  border: var(--border);
+  background: var(--color-bg);
+  cursor: pointer;
+  transition: box-shadow 0.1s, transform 0.1s;
+}
+
+.confirm-choice:hover {
+  box-shadow: var(--shadow-hard-sm);
+}
+
+.confirm-choice.selected {
+  border-color: var(--color-accent);
+  background: var(--color-accent-light);
+  box-shadow: 3px 3px 0 var(--color-accent);
+}
+
+.confirm-choice input[type="radio"] {
+  margin-top: 0.2rem;
+  width: 17px;
+  height: 17px;
+  flex-shrink: 0;
+  accent-color: var(--color-accent);
+  cursor: pointer;
+}
+
+.confirm-choice-title {
+  font-family: var(--font-heading);
+  font-size: 0.88rem;
+  font-weight: 800;
+  text-transform: uppercase;
+  letter-spacing: 0.02em;
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.45rem;
+}
+
+.confirm-choice-desc {
+  display: block;
+  margin-top: 0.25rem;
+  font-size: 0.82rem;
+  line-height: 1.45;
+  opacity: 0.92;
+}
+
+.slot-confirm-actions {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 0.75rem;
+  flex-wrap: wrap;
+  margin-top: 0.25rem;
 }
 
 /* ── Summary (done state) ───────────────────────────────────── */

@@ -21,24 +21,53 @@ Both **USB-unlocked** and **USB-locked** Xteink devices are supported. USB-unloc
 
 ## Flashing eenk
 
-### Method 1: Web Flasher (Recommended)
+eenk works alongside stock Xteink firmware and [CrossPoint Reader](https://crosspointreader.com/) (dual-boot) on both USB-unlocked and USB-locked devices.
 
-The easiest way to install or update eenk firmware is using your web browser:
+### Method 1: Web Flasher (USB-Unlocked Devices)
 
-1. Connect your device via USB-C.
-2. Open the [Flasher](../flasher/) in a browser that [supports Web serial](https://caniuse.com/wf-serial) such as Chrome.
-    > Note: you can also use it via the Device Manager window of the [eenky IDE](../eenky) if you have it installed.
-3. Select your device model and click **Connect**.
-4. Follow the on-screen wizard to flash the firmware. Select **Factory flash** if it's the first time you're flashing eenk, **Update** otherwise.
+1. Connect your device via USB-C and open the [Web Flasher](../flasher/) in Chrome or Edge (or inside the [eenky IDE](../eenky)).
+2. Select your device (`X3`, `X4`, or `X4 Pro`).
+3. Choose a mode:
+   - **Install or Update eenk (Recommended):** Works for both first-time installs and updates. If CrossPoint or another firmware is detected, you can choose **Dual-boot** (keep both) or **Overwrite**.
+   - **Clean Install (Erase All):** Wipes everything and installs eenk from scratch. Only needed when upgrading from eenk 0.1.x or fixing a broken install.
+   - **Backup Full Flash:** Saves a full `.bin` backup of your device (recommended before a Clean Install).
+4. Click **Connect Device**, then **Flash Now**.
 
-### Method 2: Offline SD Card Update (All Devices & USB-Locked Units)
+### USB-Locked Devices
 
-Because eenk shares the CrossPoint Reader symmetric A/B partition layout, you can install or update eenk (and switch back to CrossPoint) directly from your MicroSD card without USB:
+USB-locked devices cannot use the Web Flasher, but you can install and update eenk directly from your MicroSD card.
 
-1. Download the [latest app-only `.bin` release](https://github.com/t0mg/eenk/releases/latest) for your device (`x3x4-firmware.bin` for X3/X4, or `x4pro-firmware.bin` for X4 Pro).
-2. Copy the `.bin` file anywhere on your MicroSD card (outside `/stories`, `/books`, and `/fonts`).
-3. On a device already running eenk, open **Settings → SD Firmware Update**, pick the `.bin` file, and confirm. (If installing from CrossPoint, use CrossPoint's SD firmware updater.)
-4. The device validates the image, flashes the inactive OTA slot, and reboots automatically.
+**Prerequisite:** [CrossPoint Reader](https://crosspointreader.com/) installed on your device (if you are still on stock firmware, install CrossPoint first via their site).
+
+1. Download the app-only firmware from the [latest GitHub Release](https://github.com/t0mg/eenk/releases/latest):
+   - **X3 or X4:** `x3x4-firmware.bin`
+   - **X4 Pro:** `x4pro-firmware.bin`
+   *(Do **not** use `*-firmware-factory.bin`.)*
+2. Copy the `.bin` file to your MicroSD card (outside `/stories`, `/books`, and `/fonts`).
+3. On your device in CrossPoint, open **SD Firmware Update**, pick the `.bin` file, and confirm.
+4. Wait ~15 seconds for the device to flash and reboot into eenk. CrossPoint stays installed alongside it.
+
+**Adding stories on a USB-locked device:** Copy `.eenk` / `.bin` stories into `/stories/` on your MicroSD card from a computer, or switch to CrossPoint and transfer them over Wi-Fi.
+
+---
+
+## Dual-Booting with CrossPoint
+
+Both the Web Flasher (**Install or Update eenk** → **Dual-boot**) and CrossPoint's SD updater install eenk alongside CrossPoint automatically.
+
+### Switching Firmwares
+
+- **eenk → CrossPoint (~1 second):** Open **Options → Switch Firmware**, or use **Switch to CrossPoint** in the Story Menu (your story progress is saved automatically).
+- **CrossPoint → eenk:** Run CrossPoint's **SD Firmware Update** and pick your eenk `.bin` on the MicroSD card.
+
+### Updating Without Losing Dual-Boot
+
+| Goal | USB-Unlocked (Web Flasher) | SD Card / USB-Locked |
+|---|---|---|
+| **Update eenk** *(keep CrossPoint)* | Run **Install or Update eenk** → **Update eenk & keep CrossPoint**. | Boot into **CrossPoint**, then flash the new eenk `.bin` via CrossPoint's SD updater. |
+| **Update CrossPoint** *(keep eenk)* | Boot into **CrossPoint** and use CrossPoint's web flasher, or flash via SD from eenk. | Boot into **eenk**, then flash the new CrossPoint `.bin` via **Options → Firmware Update**. |
+
+> **Note:** Running CrossPoint's Wi-Fi updater while booted in CrossPoint overwrites eenk, but your stories and saves on the MicroSD card are never affected. Just re-flash eenk from SD to restore dual-boot.
 
 ## Basic Device Interactions
 
