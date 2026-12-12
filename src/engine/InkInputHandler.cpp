@@ -7,6 +7,9 @@
 #include "ui/QuickMenuWidget.h"
 #include "ui/SettingsView.h"
 #include "ui/SystemUI.h"
+#ifdef PLATFORM_ESP32
+#include "fwupdate/SdFirmwareUpdate.h"
+#endif
 
 InkInputHandler::InkInputHandler(IInput &input) : _input(input) {}
 
@@ -169,7 +172,13 @@ void InkInputHandler::showStoryMenu(
   SystemUI ui(IDisplay);
   StorySaveManager &saveMgr = engine.getSaveManager();
 
-  enum Action { EXIT_TO_MENU, REWIND_CHECKPOINT, REWIND_NAMED, RESTART_STORY };
+  enum Action {
+    EXIT_TO_MENU,
+    REWIND_CHECKPOINT,
+    REWIND_NAMED,
+    RESTART_STORY,
+    SWITCH_FIRMWARE
+  };
 
   std::vector<std::string> menuOptions;
   std::vector<Action> optionActions;
@@ -189,6 +198,17 @@ void InkInputHandler::showStoryMenu(
 
   menuOptions.push_back("Restart story");
   optionActions.push_back(RESTART_STORY);
+
+#ifdef PLATFORM_ESP32
+  ota_slot::OtaSlotInfo otherSlot;
+  if (SdFirmwareUpdate::probeOtherSlot(otherSlot)) {
+    std::string switchItem = otherSlot.hasMeaningfulName()
+                                 ? (std::string("Switch to ") + otherSlot.projectName)
+                                 : std::string("Switch firmware");
+    menuOptions.push_back(switchItem);
+    optionActions.push_back(SWITCH_FIRMWARE);
+  }
+#endif
 
   int menuW = 0, menuH = 0;
   int choice = ui.showMenuModal(_input, "Story Menu", menuOptions, 0, "", 0, 0,
@@ -290,6 +310,49 @@ void InkInputHandler::showStoryMenu(
       engine.incrementRefreshCount();
       engine.setState(InkEngine::State::RUNNING_TEXT);
     }
+    break;
+  }
+  case SWITCH_FIRMWARE: {
+#ifdef PLATFORM_ESP32
+    std::string prompt =
+        otherSlot.hasMeaningfulName()
+            ? (std::string("Save progress and boot ") + otherSlot.projectName +
+               "?\n\nDevice will restart.")
+            : std::string("Save progress and boot the other OTA slot?\n\nDevice "
+                          "will restart.");
+    if (ui.showConfirmDialog(_input, "Switch firmware?", prompt.c_str(), "",
+                             menuW, menuH, false)) {
+      display.clearChoices();
+      display.trimOldHistory(kHistoryTargetLines);
+      display.unloadStreamingFonts();
+      std::vector<uint8_t> serializedHistory;
+      StorySaveManager::serializeHistory(display.getHistory(), serializedHistory);
+      display.clearHistory();
+
+      size_t snapLen = engine.getSnapshotSize();
+      bool saved = false;
+      if (snapLen > 0) {
+        saveMgr.saveMainProgressStreaming(
+            snapLen, std::move(serializedHistory),
+            [&engine](IFileWriter &w) -> size_t {
+              return engine.getStoryManager().streamSnapshotTo(w);
+            });
+        saved = saveMgr.writeSaveFile(engine.getStorage());
+      }
+      if (!saved) {
+        ui.showMessage("Save Failed",
+                       "Could not save progress.\nSwitch cancelled.");
+        engine.setShouldSleep(false);
+        engine.setState(InkEngine::State::DONE);
+        break;
+      }
+      if (!SdFirmwareUpdate::switchToOtherSlotImmediate(IDisplay)) {
+        ui.showMessage("Switch Failed", "Could not update OTA boot slot.");
+        engine.setShouldSleep(false);
+        engine.setState(InkEngine::State::DONE);
+      }
+    }
+#endif
     break;
   }
   }

@@ -12,6 +12,7 @@
 #include "os/AppSettings.h"
 #include "FooterWidget.h"
 #include "HeaderWidget.h"
+#include "fwupdate/OtaSlotDesc.h"
 #include "hal/IFrontlight.h"
 #include "os/SdFontCatalogue.h"
 
@@ -24,6 +25,7 @@ enum class SettingRow {
     MARGIN,
     FULL_REFRESH,
     SLEEP_TIMEOUT,
+    SWITCH_FIRMWARE,
     SD_FIRMWARE_UPDATE,
     FIRMWARE_VERSION,
     COUNT
@@ -46,11 +48,15 @@ private:
     IFrontlight*   _frontlight;
     AppSettings&   _settings;
 
-    int  _itemIndex = 0;   // selected row (0–8)
+    int  _itemIndex = 0;   // selected index into _visibleRows
     bool _dirty     = false;
     SdFontCatalogue _fontCatalogue;
     int _currentFontIndex = 0;
+    ota_slot::OtaSlotInfo _otherSlot;
+    SettingRow _visibleRows[static_cast<int>(SettingRow::COUNT)] = {};
+    int _visibleCount = 0;
 
+    void rebuildVisibleRows();
     void renderPage();
     void renderFooter();
     void handleInput(ButtonEvent ev);

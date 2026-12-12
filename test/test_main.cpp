@@ -4639,6 +4639,95 @@ void test_runtime_error_modal_and_recovery(void) {
   TEST_ASSERT_FALSE(engine.shouldSleep());
 }
 
+#include "fwupdate/OtaSlotDesc.h"
+
+void test_ota_slot_desc_parse_and_cache_match(void) {
+  auto makeImage = [](const char *proj, const char *ver, uint8_t shaSeed) {
+    std::vector<uint8_t> buf(ota_slot::kProbeBytes, 0);
+    buf[0] = ota_slot::kImageMagic;
+    uint8_t *desc = buf.data() + ota_slot::kAppDescOffset;
+    desc[0] = 0x32;
+    desc[1] = 0x54;
+    desc[2] = 0xCD;
+    desc[3] = 0xAB;
+    if (ver) strncpy(reinterpret_cast<char *>(desc + ota_slot::kVersionOffset), ver, 31);
+    if (proj) strncpy(reinterpret_cast<char *>(desc + ota_slot::kProjectNameOffset), proj, 31);
+    for (size_t i = 0; i < 32; ++i) {
+      desc[ota_slot::kElfSha256Offset + i] = static_cast<uint8_t>(shaSeed + i);
+    }
+    return buf;
+  };
+
+  // Valid ESP-IDF app with meaningful project_name
+  auto microslate = makeImage("MicroSlate", "v1.2.0", 0x10);
+  ota_slot::OtaSlotInfo info1;
+  TEST_ASSERT_TRUE(ota_slot::parseOtaImageHeader(microslate.data(), microslate.size(), info1));
+  TEST_ASSERT_TRUE(info1.valid);
+  TEST_ASSERT_TRUE(info1.hasMeaningfulName());
+  TEST_ASSERT_EQUAL_STRING("MicroSlate", info1.projectName);
+  TEST_ASSERT_EQUAL_STRING("v1.2.0", info1.version);
+
+  // Valid Arduino-ESP32 app (generic project_name -> not meaningful, but valid + SHA matches)
+  auto arduino1 = makeImage("arduino-lib-builder", "ee57070", 0x42);
+  auto arduino2 = makeImage("arduino-lib-builder", "ee57070", 0x42);
+  auto arduinoDiff = makeImage("arduino-lib-builder", "ee57070", 0x99);
+  ota_slot::OtaSlotInfo a1, a2, aDiff;
+  TEST_ASSERT_TRUE(ota_slot::parseOtaImageHeader(arduino1.data(), arduino1.size(), a1));
+  TEST_ASSERT_TRUE(ota_slot::parseOtaImageHeader(arduino2.data(), arduino2.size(), a2));
+  TEST_ASSERT_TRUE(ota_slot::parseOtaImageHeader(arduinoDiff.data(), arduinoDiff.size(), aDiff));
+  TEST_ASSERT_FALSE(a1.hasMeaningfulName());
+  TEST_ASSERT_TRUE(a1.matchesElfSha256(a2));
+  TEST_ASSERT_FALSE(a1.matchesElfSha256(aDiff));
+  TEST_ASSERT_FALSE(a1.matchesElfSha256(info1));
+
+  // Reject Ink story .bin ("eenk" header), erased 0xFF flash, all-zero SHA, and short buffers
+  ota_slot::OtaSlotInfo bad;
+  std::vector<uint8_t> erased(ota_slot::kProbeBytes, 0xFF);
+  TEST_ASSERT_FALSE(ota_slot::parseOtaImageHeader(erased.data(), erased.size(), bad));
+  TEST_ASSERT_FALSE(bad.valid);
+
+  auto badMagic = microslate;
+  badMagic[0] = 'e';
+  TEST_ASSERT_FALSE(ota_slot::parseOtaImageHeader(badMagic.data(), badMagic.size(), bad));
+
+  auto badDesc = microslate;
+  badDesc[ota_slot::kAppDescOffset] = 0x00;
+  TEST_ASSERT_FALSE(ota_slot::parseOtaImageHeader(badDesc.data(), badDesc.size(), bad));
+
+  auto zeroSha = microslate;
+  memset(zeroSha.data() + ota_slot::kAppDescOffset + ota_slot::kElfSha256Offset, 0x00, 32);
+  TEST_ASSERT_FALSE(ota_slot::parseOtaImageHeader(zeroSha.data(), zeroSha.size(), bad));
+
+  TEST_ASSERT_FALSE(ota_slot::parseOtaImageHeader(microslate.data(), ota_slot::kProbeBytes - 1, bad));
+
+  // Streaming fallback scanner: CrossPoint vs CrossPlay precedence, including split chunks
+  {
+    ota_slot::KnownAppScanner s;
+    const char *part1 = "blah CrossPoi";
+    const char *part2 = "nt-ESP32-2.0.0 tail";
+    s.feed(reinterpret_cast<const uint8_t *>(part1), strlen(part1));
+    TEST_ASSERT_NULL(s.detectedName());
+    s.feed(reinterpret_cast<const uint8_t *>(part2), strlen(part2));
+    TEST_ASSERT_NOT_NULL(s.detectedName());
+    TEST_ASSERT_EQUAL_STRING("CrossPoint", s.detectedName());
+  }
+  {
+    ota_slot::KnownAppScanner s;
+    const char *chunk1 = "CrossPoint-ESP32-2.0.0 ... CrossPlay-";
+    const char *chunk2 = "ESP32-1.16.1";
+    s.feed(reinterpret_cast<const uint8_t *>(chunk1), strlen(chunk1));
+    TEST_ASSERT_EQUAL_STRING("CrossPoint", s.detectedName());
+    s.feed(reinterpret_cast<const uint8_t *>(chunk2), strlen(chunk2));
+    TEST_ASSERT_EQUAL_STRING("CrossPlay", s.detectedName());
+  }
+  {
+    ota_slot::KnownAppScanner s;
+    const char *unrelated = "random firmware bytes";
+    s.feed(reinterpret_cast<const uint8_t *>(unrelated), strlen(unrelated));
+    TEST_ASSERT_NULL(s.detectedName());
+  }
+}
+
 #endif
 
 int main(int argc, char **argv) {
@@ -4790,6 +4879,7 @@ int main(int argc, char **argv) {
   RUN_TEST(test_eenk_core_pager);
   RUN_TEST(test_eenk_core_save_store_enk3_and_enk2_upgrade);
   RUN_TEST(test_eenk_core_story_runner);
+  RUN_TEST(test_ota_slot_desc_parse_and_cache_match);
 #endif
   UNITY_END();
   return 0;

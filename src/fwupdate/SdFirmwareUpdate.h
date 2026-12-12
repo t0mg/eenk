@@ -19,6 +19,7 @@
 #include <string>
 #include <vector>
 
+#include "fwupdate/OtaSlotDesc.h"
 #include "hal/IDisplay.h"
 #include "hal/IInput.h"
 
@@ -27,11 +28,27 @@ class SdFirmwareUpdate {
   static constexpr int kMaxScanDepth = 3;  // root + 3 levels (SD max-open-files safe)
   static constexpr size_t kMaxEntries = 64;
 
+  // Inspect the inactive OTA partition header. Returns true when a valid
+  // ESP32 firmware image with a populated esp_app_desc_t sits in the other
+  // OTA slot (false on single-slot tables or blank/erased partitions).
+  static bool probeOtherSlot(ota_slot::OtaSlotInfo& out);
+
+  // Confirm and switch boot selection to the inactive OTA slot with zero
+  // flash writes (instant ~0.5s reboot via OtaBootSwitch). Returns on cancel
+  // or error; restarts the device on success.
+  static void switchToOtherSlot(IDisplay& display, IInput& input);
+
+  // Immediately flip otadata to the inactive OTA slot and restart (caller has
+  // already confirmed with the user and flushed any state). Returns false only
+  // if the switch fails (in which case the device did not restart).
+  static bool switchToOtherSlotImmediate(IDisplay& display);
+
   // Blocking. recoveryMode=false returns on cancel/failure (caller repaints);
   // recoveryMode=true only leaves via ESP.restart() or power-button sleep.
   static void run(IDisplay& display, IInput& input, bool recoveryMode);
 
  private:
+  static bool probeFirmwareFile(const std::string& path, ota_slot::OtaSlotInfo& out);
   // Recursive *.bin scan from SD root (depth <= kMaxScanDepth, capped at
   // kMaxEntries, sorted). Mirrors the PickFirmware filter: extension .bin
   // (case-insensitive), hidden files and "System Volume Information" skipped.

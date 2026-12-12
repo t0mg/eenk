@@ -57,6 +57,7 @@ def _get_git_version() -> str:
 
 
 version_str = _get_git_version()
+app_desc_version = version_str[:31]  # esp_app_desc_t.version[32] requires NUL terminator
 print(f"*** eenk firmware version: {version_str} ***")
 
 # Inject as a C string literal macro.
@@ -65,6 +66,7 @@ print(f"*** eenk firmware version: {version_str} ***")
 env.Append(  # noqa: F821
     CPPDEFINES=[
         ("EENK_VERSION_STR", f'\\"{ version_str }\\"'),
+        ("EENK_APP_DESC_VERSION", f'\\"{ app_desc_version }\\"'),
     ]
 )
 
@@ -73,6 +75,7 @@ try:
     projenv.Append(
         CPPDEFINES=[
             ("EENK_VERSION_STR", f'\\"{ version_str }\\"'),
+            ("EENK_APP_DESC_VERSION", f'\\"{ app_desc_version }\\"'),
         ]
     )
 except Exception:

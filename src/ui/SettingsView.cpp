@@ -106,6 +106,23 @@ SettingsView::~SettingsView() {}
 
 // ─── run() ───────────────────────────────────────────────────────────────────
 
+void SettingsView::rebuildVisibleRows() {
+  _visibleCount = 0;
+  _visibleRows[_visibleCount++] = SettingRow::STORY_FONT;
+  _visibleRows[_visibleCount++] = SettingRow::CHOICE_FONT;
+  _visibleRows[_visibleCount++] = SettingRow::OVERRIDE_FONT;
+  _visibleRows[_visibleCount++] = SettingRow::MARGIN;
+  _visibleRows[_visibleCount++] = SettingRow::FULL_REFRESH;
+  _visibleRows[_visibleCount++] = SettingRow::SLEEP_TIMEOUT;
+  if (_otherSlot.valid) {
+    _visibleRows[_visibleCount++] = SettingRow::SWITCH_FIRMWARE;
+  }
+  _visibleRows[_visibleCount++] = SettingRow::SD_FIRMWARE_UPDATE;
+  _visibleRows[_visibleCount++] = SettingRow::FIRMWARE_VERSION;
+  if (_itemIndex >= _visibleCount) _itemIndex = _visibleCount - 1;
+  if (_itemIndex < 0) _itemIndex = 0;
+}
+
 void SettingsView::run() {
 
   _fontCatalogue.scan();
@@ -119,6 +136,12 @@ void SettingsView::run() {
       break;
     }
   }
+
+  _otherSlot = ota_slot::OtaSlotInfo{};
+#ifdef PLATFORM_ESP32
+  SdFirmwareUpdate::probeOtherSlot(_otherSlot);
+#endif
+  rebuildVisibleRows();
 
   _itemIndex = 0;
   bool running = true;
@@ -172,8 +195,7 @@ void SettingsView::run() {
         int rowBottom = dispH - FooterWidget::HEIGHT;
         if (touchY >= rowTop && touchY < rowBottom) {
           int clickedIdx = (touchY - rowTop) / ROW_H;
-          static constexpr int kItems = static_cast<int>(SettingRow::COUNT);
-          if (clickedIdx >= 0 && clickedIdx < kItems) {
+          if (clickedIdx >= 0 && clickedIdx < _visibleCount) {
             if (_itemIndex == clickedIdx) {
               ev = ButtonEvent::CONFIRM;
             } else {
@@ -253,10 +275,12 @@ void SettingsView::renderPage() {
   header.render("OPTIONS", kFontHeading);
 
   int y = HeaderWidget::HEIGHT + CARD_INSET_Y;
-  static constexpr int kItems = static_cast<int>(SettingRow::COUNT);
+  if (_visibleCount == 0) {
+    rebuildVisibleRows();
+  }
 
-  for (int r = 0; r < kItems; ++r) {
-    SettingRow row = static_cast<SettingRow>(r);
+  for (int r = 0; r < _visibleCount; ++r) {
+    SettingRow row = _visibleRows[r];
     bool selected = (_itemIndex == r);
     switch (row) {
     case SettingRow::STORY_FONT: {
@@ -293,6 +317,12 @@ void SettingsView::renderPage() {
       drawSettingsRow(y, "Override Story Font", val, selected);
       break;
     }
+    case SettingRow::SWITCH_FIRMWARE: {
+      const char *val = _otherSlot.hasMeaningfulName() ? _otherSlot.projectName
+                                                       : "Other slot";
+      drawSettingsRow(y, "Switch Firmware", val, selected);
+      break;
+    }
     case SettingRow::SD_FIRMWARE_UPDATE: {
       drawSettingsRow(y, "SD Firmware Update", "", selected);
       break;
@@ -322,10 +352,14 @@ void SettingsView::renderFooter() {
 
   FooterWidget footer;
   footer.btnBack = {true, "Exit", "Back"};
-  SettingRow selectedRow = static_cast<SettingRow>(_itemIndex);
+  SettingRow selectedRow =
+      (_itemIndex >= 0 && _itemIndex < _visibleCount)
+          ? _visibleRows[_itemIndex]
+          : SettingRow::STORY_FONT;
   if (selectedRow == SettingRow::FIRMWARE_VERSION) {
     footer.btnConfirm = {false, "", "", false};
-  } else if (selectedRow == SettingRow::SD_FIRMWARE_UPDATE) {
+  } else if (selectedRow == SettingRow::SWITCH_FIRMWARE ||
+             selectedRow == SettingRow::SD_FIRMWARE_UPDATE) {
     footer.btnConfirm = {true, "Go", "Confirm", true};
   } else {
     footer.btnConfirm = {true, "Change", "Confirm", true};
@@ -392,27 +426,46 @@ void SettingsView::drawSettingsRow(int y, const char *label, const char *value,
 // ────────────────────────────────────────────────────────────
 
 void SettingsView::handleInput(ButtonEvent ev) {
-  static constexpr int kItems = static_cast<int>(SettingRow::COUNT);
+  if (_visibleCount == 0) {
+    rebuildVisibleRows();
+  }
 
   // ── Navigation (UP, DOWN, LEFT, RIGHT all move the selection) ─────────────
   if (ev == ButtonEvent::UP || ev == ButtonEvent::LEFT) {
-    _itemIndex = (_itemIndex - 1 + kItems) % kItems;
+    _itemIndex = (_itemIndex - 1 + _visibleCount) % _visibleCount;
     renderPage();
     return;
   }
   if (ev == ButtonEvent::DOWN || ev == ButtonEvent::RIGHT) {
-    _itemIndex = (_itemIndex + 1) % kItems;
+    _itemIndex = (_itemIndex + 1) % _visibleCount;
     renderPage();
     return;
   }
 
   // ── CONFIRM / SLEEP: cycle value or trigger action ─────────────────────────
   if (ev == ButtonEvent::CONFIRM || ev == ButtonEvent::SLEEP) {
-    SettingRow row = static_cast<SettingRow>(_itemIndex);
+    SettingRow row = _visibleRows[_itemIndex];
     switch (row) {
+    case SettingRow::SWITCH_FIRMWARE: {
+#ifdef PLATFORM_ESP32
+      if (_dirty) {
+        _settings.save();
+        _dirty = false;
+      }
+      SdFirmwareUpdate::switchToOtherSlot(_display, _input);
+      renderPage();
+#endif
+      return;
+    }
     case SettingRow::SD_FIRMWARE_UPDATE: {
 #ifdef PLATFORM_ESP32
+      if (_dirty) {
+        _settings.save();
+        _dirty = false;
+      }
       SdFirmwareUpdate::run(_display, _input, /*recoveryMode=*/false);
+      SdFirmwareUpdate::probeOtherSlot(_otherSlot);
+      rebuildVisibleRows();
       renderPage();
 #endif
       return;

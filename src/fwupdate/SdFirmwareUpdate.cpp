@@ -5,6 +5,7 @@
 
 #include <Arduino.h>
 #include <esp_ota_ops.h>
+#include <esp_partition.h>
 #include <esp_sleep.h>
 
 #include <algorithm>
@@ -13,6 +14,7 @@
 #include "FirmwareFlasher.h"
 #include "HalInit.h"
 #include "HalTypes.h"
+#include "OtaBootSwitch.h"
 #include "os/AppSettings.h"
 #include "ui/SystemUI.h"
 
@@ -207,6 +209,139 @@ void SdFirmwareUpdate::waitForDismiss(IInput& input, IDisplay& display) {
   }
 }
 
+bool SdFirmwareUpdate::probeOtherSlot(ota_slot::OtaSlotInfo& out) {
+  // The inactive OTA partition cannot change while eenk is running (a
+  // successful flash in SdFirmwareUpdate::run() restarts immediately), so
+  // cache the probe result in ~104 B of static storage. Opening the Story Menu
+  // or Options then costs zero flash reads and zero stack buffer allocation.
+  static bool s_probed = false;
+  static bool s_valid = false;
+  static ota_slot::OtaSlotInfo s_cached;
+
+  if (s_probed) {
+    out = s_cached;
+    return s_valid;
+  }
+
+  s_probed = true;
+  s_valid = false;
+  s_cached = ota_slot::OtaSlotInfo{};
+  out = ota_slot::OtaSlotInfo{};
+
+  const esp_partition_t* running = esp_ota_get_running_partition();
+  const esp_partition_t* dest = esp_ota_get_next_update_partition(nullptr);
+  if (!dest || dest == running || dest->size < ota_slot::kProbeBytes) return false;
+
+  uint8_t buf[ota_slot::kProbeBytes];
+  if (esp_partition_read(dest, 0, buf, sizeof(buf)) != ESP_OK) return false;
+  if (!ota_slot::parseOtaImageHeader(buf, sizeof(buf), s_cached)) return false;
+
+  // Fallback for unmodified Arduino-ESP32 builds ("arduino-lib-builder"):
+  // scan the first 128 KB of flash (~4 ms, once per boot) for known User-Agent
+  // signatures using a small 512 B stack chunk (C3 stack-friendly).
+  if (!s_cached.hasMeaningfulName()) {
+    ota_slot::KnownAppScanner scanner;
+    uint8_t chunk[512];
+    const size_t limit = dest->size < ota_slot::KnownAppScanner::kScanLimitBytes
+                             ? dest->size
+                             : ota_slot::KnownAppScanner::kScanLimitBytes;
+    for (size_t off = ota_slot::kProbeBytes; off < limit; off += sizeof(chunk)) {
+      const size_t toRead = (limit - off < sizeof(chunk)) ? (limit - off) : sizeof(chunk);
+      if (esp_partition_read(dest, off, chunk, toRead) != ESP_OK) break;
+      scanner.feed(chunk, toRead);
+    }
+    if (const char* name = scanner.detectedName()) {
+      strncpy(s_cached.projectName, name, sizeof(s_cached.projectName) - 1);
+      s_cached.projectName[sizeof(s_cached.projectName) - 1] = '\0';
+      // Version in esp_app_desc is the prebuilt Arduino core hash, not the app's.
+      s_cached.version[0] = '\0';
+    }
+  }
+
+  s_valid = true;
+  out = s_cached;
+  return true;
+}
+
+bool SdFirmwareUpdate::switchToOtherSlotImmediate(IDisplay& display) {
+  const esp_partition_t* dest = esp_ota_get_next_update_partition(nullptr);
+  if (!dest || !ota_boot::switchTo(dest)) {
+    Serial.println("[FW] ota_boot::switchTo failed");
+    return false;
+  }
+  SystemUI ui(display);
+  ui.showMessage("Switching firmware", "Restarting...");
+  delay(800);
+  ESP.restart();
+  return true;
+}
+
+bool SdFirmwareUpdate::probeFirmwareFile(const std::string& path, ota_slot::OtaSlotInfo& out) {
+  out = ota_slot::OtaSlotInfo{};
+  File f = SD_FS.open(path.c_str(), FILE_READ);
+  if (!f) return false;
+  uint8_t buf[ota_slot::kProbeBytes];
+  const size_t got = f.read(buf, sizeof(buf));
+  f.close();
+  if (got < sizeof(buf)) return false;
+  return ota_slot::parseOtaImageHeader(buf, got, out);
+}
+
+void SdFirmwareUpdate::switchToOtherSlot(IDisplay& display, IInput& input) {
+  SystemUI ui(display);
+  SleepAwareInput sleepInput(input, display);
+  sleepInput.setAutoSleepTimeout(0);
+  sleepInput.resetActivityTimer();
+  drainStaleInput(sleepInput, 150);
+
+  auto restoreSleep = [&input]() {
+    input.setAutoSleepTimeout(AppSettings::load().sleepTimeoutSec);
+    input.resetActivityTimer();
+  };
+
+  ota_slot::OtaSlotInfo info;
+  const esp_partition_t* dest = esp_ota_get_next_update_partition(nullptr);
+  if (!dest || !probeOtherSlot(info)) {
+    ui.showMessage("Switch Firmware", "No valid firmware found in the other OTA slot.");
+    waitForDismiss(sleepInput, display);
+    restoreSleep();
+    return;
+  }
+
+  std::string prompt;
+  if (info.hasMeaningfulName()) {
+    prompt = "Boot ";
+    prompt += info.projectName;
+    if (info.version[0] != '\0') {
+      prompt += " (";
+      prompt += info.version;
+      prompt += ")";
+    }
+    prompt += "?\n\nDevice will restart.";
+  } else {
+    prompt = "Boot the firmware in the other OTA slot?\n\nDevice will restart.";
+  }
+
+  if (!ui.showConfirmDialog(sleepInput, "Switch firmware?", prompt.c_str(), "eenk")) {
+    restoreSleep();
+    return;
+  }
+
+  Serial.printf("[FW] Instant OTA switch to %s (%s)\n", dest->label,
+                info.hasMeaningfulName() ? info.projectName : "other slot");
+  if (!ota_boot::switchTo(dest)) {
+    Serial.println("[FW] ota_boot::switchTo failed");
+    ui.showMessage("Switch failed", "Could not update OTA boot slot.");
+    waitForDismiss(sleepInput, display);
+    restoreSleep();
+    return;
+  }
+
+  ui.showMessage("Switching firmware", "Restarting...");
+  delay(800);
+  ESP.restart();
+}
+
 void SdFirmwareUpdate::run(IDisplay& display, IInput& input, bool recoveryMode) {
   SystemUI ui(display);
   const char* title = recoveryMode ? "Recovery Mode" : "SD Card Firmware Update";
@@ -229,9 +364,12 @@ void SdFirmwareUpdate::run(IDisplay& display, IInput& input, bool recoveryMode) 
 
   for (;;) {
     // ── PICK ──────────────────────────────────────────────────────────────
+    ota_slot::OtaSlotInfo otherSlot;
+    const bool hasOtherSlot = !recoveryMode && probeOtherSlot(otherSlot);
+
     std::vector<std::string> paths;
     scanForFirmware(paths);
-    if (paths.empty()) {
+    if (paths.empty() && !hasOtherSlot) {
       ui.showMessage(title, "No .bin files found.\n\nPlace a firmware .bin anywhere on the SD card.");
       waitForDismiss(sleepInput, display);
       if (!recoveryMode) {
@@ -246,10 +384,21 @@ void SdFirmwareUpdate::run(IDisplay& display, IInput& input, bool recoveryMode) 
       continue;
     }
 
-    // Labels: "name.bin (3.3 MB)", disambiguated with the parent dir on
-    // basename collisions.
+    // Labels: optional instant-switch entry for the inactive OTA slot, followed
+    // by "name.bin (3.3 MB)" (with "[cached]" when app_elf_sha256 matches the
+    // inactive slot, and parent-dir prefix on basename collisions).
     std::vector<std::string> labels;
-    labels.reserve(paths.size());
+    std::vector<bool> isCached;
+    labels.reserve(paths.size() + (hasOtherSlot ? 1 : 0));
+    isCached.reserve(paths.size());
+
+    if (hasOtherSlot) {
+      std::string switchLabel = "Switch to ";
+      switchLabel += otherSlot.hasMeaningfulName() ? otherSlot.projectName : "other slot";
+      switchLabel += " (instant)";
+      labels.push_back(switchLabel);
+    }
+
     for (const auto& p : paths) {
       const char* base = basenameOf(p.c_str());
       int dupes = 0;
@@ -275,16 +424,48 @@ void SdFirmwareUpdate::run(IDisplay& display, IInput& input, bool recoveryMode) 
         label += sizeBuf;
         label += ")";
       }
+      bool cached = false;
+      if (hasOtherSlot) {
+        ota_slot::OtaSlotInfo fileInfo;
+        if (probeFirmwareFile(p, fileInfo) && otherSlot.matchesElfSha256(fileInfo)) {
+          cached = true;
+          label += " [cached]";
+        }
+      }
+      isCached.push_back(cached);
       labels.push_back(label);
     }
 
     const int sel = ui.showMenuModal(sleepInput, "Select firmware", labels, 0, "eenk");
-    if (sel < 0 || sel >= static_cast<int>(paths.size())) {
+    if (sel < 0 || sel >= static_cast<int>(labels.size())) {
       if (recoveryMode) continue;  // cannot escape recovery (mirrors CrossPoint)
       restoreSleep();
       return;
     }
-    const std::string& fwPath = paths[static_cast<size_t>(sel)];
+
+    if (hasOtherSlot && sel == 0) {
+      const esp_partition_t* dest = esp_ota_get_next_update_partition(nullptr);
+      std::string prompt = otherSlot.hasMeaningfulName()
+                               ? (std::string("Boot ") + otherSlot.projectName + "?\n\nDevice will restart.")
+                               : std::string("Boot the firmware in the other OTA slot?\n\nDevice will restart.");
+      if (!ui.showConfirmDialog(sleepInput, "Switch firmware?", prompt.c_str(), "eenk")) {
+        restoreSleep();
+        return;
+      }
+      if (!dest || !ota_boot::switchTo(dest)) {
+        ui.showMessage("Switch failed", "Could not update OTA boot slot.");
+        waitForDismiss(sleepInput, display);
+        restoreSleep();
+        return;
+      }
+      ui.showMessage("Switching firmware", "Restarting...");
+      delay(800);
+      ESP.restart();
+    }
+
+    const size_t pathIdx = static_cast<size_t>(sel - (hasOtherSlot ? 1 : 0));
+    const std::string& fwPath = paths[pathIdx];
+    const bool cachedHit = isCached[pathIdx];
 
     // ── VALIDATE ──────────────────────────────────────────────────────────
     ui.showLoading("Validating firmware...", 0.0f);
@@ -295,6 +476,27 @@ void SdFirmwareUpdate::run(IDisplay& display, IInput& input, bool recoveryMode) 
       if (recoveryMode) continue;
       restoreSleep();
       return;
+    }
+
+    // ── CACHE HIT: INSTANT OTA SWITCH (ZERO FLASH WRITES) ─────────────────
+    if (cachedHit) {
+      std::string prompt(basenameOf(fwPath.c_str()));
+      prompt += "\n\nAlready in the other OTA slot.\nSwitch now without reflashing?";
+      if (!ui.showConfirmDialog(sleepInput, "Switch firmware?", prompt.c_str(), "eenk")) {
+        restoreSleep();
+        return;
+      }
+      const esp_partition_t* dest = esp_ota_get_next_update_partition(nullptr);
+      if (!dest || !ota_boot::switchTo(dest)) {
+        ui.showMessage("Switch failed", "Could not update OTA boot slot.");
+        waitForDismiss(sleepInput, display);
+        restoreSleep();
+        return;
+      }
+      Serial.printf("[FW] Cache hit for %s — instant OTA switch to %s\n", fwPath.c_str(), dest->label);
+      ui.showMessage("Switching firmware", "Restarting...");
+      delay(800);
+      ESP.restart();
     }
 
     // ── CONFIRM ───────────────────────────────────────────────────────────

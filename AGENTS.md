@@ -127,6 +127,8 @@ src/
 │   ├── FirmwareFlasher.cpp/.h  # Verbatim CrossPoint SD firmware flasher (MIT)
 │   ├── OtaBootSwitch.cpp/.h    # Verbatim CrossPoint raw otadata switcher (MIT)
 │   ├── FirmwareBoardTag.cpp/.h # Verbatim CrossPoint board-tag guard (MIT)
+│   ├── EenkAppDesc.c           # Weak esp_app_desc override ("eenk" + version)
+│   ├── OtaSlotDesc.h           # Freestanding ESP32 esp_app_desc_t + SHA-256 parser
 │   ├── skip_efuse_blk_check.c  # C3/X3 eFuse block revision check override (MIT)
 │   ├── SdFirmwareUpdate.cpp/.h # Blocking eenk UI flow for SD firmware updates
 │   ├── compat/HalStorage.h     # Minimal HalStorage shim over SD_FS (SD / SD_MMC)
