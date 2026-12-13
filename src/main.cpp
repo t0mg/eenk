@@ -168,6 +168,10 @@ void setup() {
   // power off as soon as the power button is released.
   HalInit::holdPowerRails();
 
+  // On power-button deep-sleep wake, verify the button is held briefly before
+  // committing to boot (guards against accidental pocket wakes).
+  HalInit::verifyWakeupLongPress();
+
   // Increase USB CDC buffers before Serial.begin() so serial file transfers
   // (1024-2048 B chunks) never overflow the default 256-byte HWCDC RX queue.
 #if defined(ARDUINO_USB_MODE) && ARDUINO_USB_MODE &&                           \

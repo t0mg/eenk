@@ -10,6 +10,7 @@
 #include <driver/gpio.h>
 #include <esp_sleep.h>
 #include <esp_system.h>
+#include <soc/soc_caps.h>
 
 #if FREEINK_CAP_FRONTLIGHT
 #include "EspFrontlight.h"
@@ -30,6 +31,46 @@ bool recoveryRequested() { return s_recoveryRequested; }
 
 void holdPowerRails() {
   BoardConfig::holdPowerRails();
+}
+
+void verifyWakeupLongPress() {
+  const esp_reset_reason_t resetReason = esp_reset_reason();
+  if (resetReason != ESP_RST_DEEPSLEEP) {
+    return;
+  }
+
+  const esp_sleep_wakeup_cause_t wakeupCause = esp_sleep_get_wakeup_cause();
+  const bool isPowerButtonWake =
+      (wakeupCause == ESP_SLEEP_WAKEUP_EXT1) ||
+      (wakeupCause == ESP_SLEEP_WAKEUP_GPIO);
+  if (!isPowerButtonWake) {
+    return;
+  }
+
+  const int8_t powerPin = BoardConfig::ACTIVE.input.power;
+  if (powerPin < 0) {
+    return;
+  }
+
+  const bool activeHigh = BoardConfig::ACTIVE.input.powerActiveHigh;
+  pinMode(powerPin, activeHigh ? INPUT_PULLDOWN : INPUT_PULLUP);
+  const int pressedLevel = activeHigh ? HIGH : LOW;
+
+  // Require the power button to remain held past kWakeHoldMs from app start
+  // (~550-650 ms total physical press including ROM/bootloader) so brief
+  // accidental presses in a pocket return immediately to deep sleep without
+  // waking the display or peripherals.
+  constexpr unsigned long kWakeHoldMs = 400;
+  const unsigned long startMs = millis();
+  const unsigned long targetMs = (startMs < kWakeHoldMs) ? kWakeHoldMs : (startMs + 50);
+
+  while (millis() < targetMs) {
+    if (digitalRead(powerPin) != pressedLevel) {
+      prepareForSleep();
+      esp_deep_sleep_start();
+    }
+    delay(10);
+  }
 }
 
 void initHardware() {
@@ -97,7 +138,21 @@ void earlyBootCheck() {
 }
 
 void prepareForSleep() {
+#if SOC_PM_SUPPORT_EXT1_WAKEUP
+  // Hold keep-alive power-rail latches (e.g. Sticky PWR_HOLD/PWR_LOCK, X4 Pro
+  // GPIO1) HIGH through deep sleep so esp_sleep_config_gpio_isolate() does not
+  // float them and drop battery power; peripheral rails are cut below.
+  for (const int8_t pin : {BoardConfig::ACTIVE.power.latch0, BoardConfig::ACTIVE.power.latch1}) {
+    if (pin < 0 || BoardConfig::latchConflictsWithBus(pin)) continue;
+    const auto g = static_cast<gpio_num_t>(pin);
+    gpio_hold_dis(g);
+    pinMode(pin, OUTPUT);
+    digitalWrite(pin, HIGH);
+    gpio_hold_en(g);
+  }
+#endif
   freeink::PowerManager::powerDownRailsForSleep();
+  freeink::PowerManager::waitForPowerButtonRelease();
   freeink::PowerManager::armPowerButtonWakeup();
   esp_sleep_config_gpio_isolate();
 #if !FREEINK_MCU_C61
