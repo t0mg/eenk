@@ -27,6 +27,11 @@
 namespace ota_slot {
 
 static constexpr uint8_t kImageMagic = 0xE9;
+static constexpr size_t kImageHeaderSize = 24;
+static constexpr size_t kSegHeaderSize = 8;
+static constexpr size_t kSha256Size = 32;
+static constexpr uint8_t kChecksumSeed = 0xEF;
+static constexpr uint8_t kMaxSegments = 16;
 static constexpr size_t kAppDescOffset = 32;  // 24B image header + 8B segment header
 static constexpr size_t kAppDescSize = 256;
 static constexpr size_t kProbeBytes = kAppDescOffset + kAppDescSize;  // 288 bytes
@@ -35,6 +40,137 @@ static constexpr uint32_t kAppDescMagic = 0xABCD5432u;
 static constexpr size_t kVersionOffset = 0x10;      // 32 bytes inside esp_app_desc_t
 static constexpr size_t kProjectNameOffset = 0x30;  // 32 bytes inside esp_app_desc_t
 static constexpr size_t kElfSha256Offset = 0x90;    // 32 bytes inside esp_app_desc_t
+
+enum class VerifyResult : uint8_t {
+  OK = 0,
+  READ_FAIL,
+  BAD_MAGIC,
+  BAD_CHIP,
+  BAD_SEGMENTS,
+  BAD_CHECKSUM,
+  BAD_SHA,
+};
+
+inline const char* verifyResultName(VerifyResult r) {
+  switch (r) {
+    case VerifyResult::OK:
+      return "OK";
+    case VerifyResult::READ_FAIL:
+      return "READ_FAIL";
+    case VerifyResult::BAD_MAGIC:
+      return "BAD_MAGIC";
+    case VerifyResult::BAD_CHIP:
+      return "BAD_CHIP";
+    case VerifyResult::BAD_SEGMENTS:
+      return "BAD_SEGMENTS";
+    case VerifyResult::BAD_CHECKSUM:
+      return "BAD_CHECKSUM";
+    case VerifyResult::BAD_SHA:
+      return "BAD_SHA";
+  }
+  return "?";
+}
+
+// Callbacks for verifyImageStream() so the exact same parser/verifier runs on
+// ESP32 SPI flash (esp_partition_read + mbedtls_sha256) and in native unit tests.
+struct VerifyOps {
+  bool (*read)(void* ctx, size_t offset, uint8_t* dst, size_t len) = nullptr;
+  void (*shaUpdate)(void* ctx, const uint8_t* data, size_t len) = nullptr;
+  void (*shaFinish)(void* ctx, uint8_t out32[kSha256Size]) = nullptr;
+  void* ctx = nullptr;
+};
+
+// Full-image integrity check matching ESP-IDF's bootloader and
+// FirmwareFlasher::validateImageFile(): validates magic, chip_id, segment table
+// bounds, payload XOR checksum, and the appended 32-byte SHA-256 trailer.
+// Call before ota_boot::switchTo() so a half-written or corrupted inactive OTA
+// slot (e.g. from an aborted OTA write) can never be booted.
+inline VerifyResult verifyImageStream(size_t partitionSize, uint16_t expectedChipId,
+                                      uint8_t* scratchBuf, size_t scratchCap,
+                                      const VerifyOps& ops) {
+  if (!ops.read || !scratchBuf || scratchCap == 0) return VerifyResult::READ_FAIL;
+  if (partitionSize < kImageHeaderSize + 16) return VerifyResult::BAD_SEGMENTS;
+
+  uint8_t header[kImageHeaderSize];
+  if (!ops.read(ops.ctx, 0, header, sizeof(header))) return VerifyResult::READ_FAIL;
+  if (header[0] != kImageMagic) return VerifyResult::BAD_MAGIC;
+
+  const uint16_t imageChip = static_cast<uint16_t>(header[12]) |
+                             (static_cast<uint16_t>(header[13]) << 8);
+  if (expectedChipId != 0xFFFFu && imageChip != expectedChipId) {
+    return VerifyResult::BAD_CHIP;
+  }
+
+  const uint8_t segCount = header[1];
+  if (segCount == 0 || segCount > kMaxSegments) return VerifyResult::BAD_SEGMENTS;
+  const bool hashAppended = header[23] != 0;
+
+  if (hashAppended && ops.shaUpdate) {
+    ops.shaUpdate(ops.ctx, header, sizeof(header));
+  }
+
+  uint8_t xorAccum = kChecksumSeed;
+  size_t pos = kImageHeaderSize;
+
+  for (uint8_t i = 0; i < segCount; ++i) {
+    if (pos > partitionSize || partitionSize - pos < kSegHeaderSize) {
+      return VerifyResult::BAD_SEGMENTS;
+    }
+    uint8_t segHdr[kSegHeaderSize];
+    if (!ops.read(ops.ctx, pos, segHdr, sizeof(segHdr))) return VerifyResult::READ_FAIL;
+    if (hashAppended && ops.shaUpdate) {
+      ops.shaUpdate(ops.ctx, segHdr, sizeof(segHdr));
+    }
+    pos += kSegHeaderSize;
+
+    const uint32_t dataLen = static_cast<uint32_t>(segHdr[4]) |
+                             (static_cast<uint32_t>(segHdr[5]) << 8) |
+                             (static_cast<uint32_t>(segHdr[6]) << 16) |
+                             (static_cast<uint32_t>(segHdr[7]) << 24);
+    if (dataLen > partitionSize - pos) return VerifyResult::BAD_SEGMENTS;
+
+    size_t remaining = dataLen;
+    while (remaining > 0) {
+      const size_t chunk = remaining < scratchCap ? remaining : scratchCap;
+      if (!ops.read(ops.ctx, pos, scratchBuf, chunk)) return VerifyResult::READ_FAIL;
+      if (hashAppended && ops.shaUpdate) {
+        ops.shaUpdate(ops.ctx, scratchBuf, chunk);
+      }
+      uint8_t acc = xorAccum;
+      for (size_t k = 0; k < chunk; ++k) acc ^= scratchBuf[k];
+      xorAccum = acc;
+      pos += chunk;
+      remaining -= chunk;
+    }
+  }
+
+  // 16-byte aligned padding end; XOR checksum byte sits at padEnd - 1.
+  const size_t padEnd = (pos + 16u) & ~static_cast<size_t>(15u);
+  const size_t trailerBytes = hashAppended ? kSha256Size : 0u;
+  if (padEnd < pos || padEnd > partitionSize || partitionSize - padEnd < trailerBytes) {
+    return VerifyResult::BAD_SEGMENTS;
+  }
+
+  const size_t padLen = padEnd - pos;
+  uint8_t padBuf[16];
+  if (padLen == 0 || padLen > sizeof(padBuf)) return VerifyResult::BAD_SEGMENTS;
+  if (!ops.read(ops.ctx, pos, padBuf, padLen)) return VerifyResult::READ_FAIL;
+  if (hashAppended && ops.shaUpdate) {
+    ops.shaUpdate(ops.ctx, padBuf, padLen);
+  }
+
+  if (padBuf[padLen - 1] != xorAccum) return VerifyResult::BAD_CHECKSUM;
+
+  if (hashAppended && ops.shaFinish) {
+    uint8_t computed[kSha256Size];
+    ops.shaFinish(ops.ctx, computed);
+    uint8_t stored[kSha256Size];
+    if (!ops.read(ops.ctx, padEnd, stored, sizeof(stored))) return VerifyResult::READ_FAIL;
+    if (memcmp(computed, stored, sizeof(stored)) != 0) return VerifyResult::BAD_SHA;
+  }
+
+  return VerifyResult::OK;
+}
 
 struct OtaSlotInfo {
   bool valid = false;

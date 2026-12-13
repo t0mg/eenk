@@ -347,7 +347,8 @@ void InkInputHandler::showStoryMenu(
         break;
       }
       if (!SdFirmwareUpdate::switchToOtherSlotImmediate(IDisplay)) {
-        ui.showMessage("Switch Failed", "Could not update OTA boot slot.");
+        ui.showMessage("Switch Failed",
+                       "Other firmware is corrupted or\nOTA switch failed.");
         engine.setShouldSleep(false);
         engine.setState(InkEngine::State::DONE);
       }

@@ -7,9 +7,11 @@
 #include <esp_ota_ops.h>
 #include <esp_partition.h>
 #include <esp_sleep.h>
+#include <mbedtls/sha256.h>
 
 #include <algorithm>
 #include <cstring>
+#include <memory>
 
 #include "FirmwareFlasher.h"
 #include "HalInit.h"
@@ -133,6 +135,65 @@ class SleepAwareInput : public IInput {
   IInput& _inner;
   IDisplay& _display;
 };
+
+struct PartitionVerifyCtx {
+  const esp_partition_t* part;
+  mbedtls_sha256_context sha;
+};
+
+bool verifyPartRead(void* rawCtx, size_t offset, uint8_t* dst, size_t len) {
+  auto* ctx = static_cast<PartitionVerifyCtx*>(rawCtx);
+  return esp_partition_read(ctx->part, offset, dst, len) == ESP_OK;
+}
+
+void verifyPartShaUpdate(void* rawCtx, const uint8_t* data, size_t len) {
+  auto* ctx = static_cast<PartitionVerifyCtx*>(rawCtx);
+  mbedtls_sha256_update(&ctx->sha, data, len);
+}
+
+void verifyPartShaFinish(void* rawCtx, uint8_t out32[ota_slot::kSha256Size]) {
+  auto* ctx = static_cast<PartitionVerifyCtx*>(rawCtx);
+  mbedtls_sha256_finish(&ctx->sha, out32);
+}
+
+// Verify the entire inactive OTA partition (magic, chip_id, segment bounds,
+// XOR checksum, and appended 32-byte SHA-256 trailer) directly from SPI flash
+// before flipping otadata. Protects USB-locked devices from ever switching
+// into a truncated or corrupted slot left behind by an aborted OTA write.
+bool verifyPartitionIntegrity(const esp_partition_t* dest) {
+  if (!dest) return false;
+
+  PartitionVerifyCtx ctx{};
+  ctx.part = dest;
+  mbedtls_sha256_init(&ctx.sha);
+  mbedtls_sha256_starts(&ctx.sha, /*is224=*/0);
+
+  ota_slot::VerifyOps ops;
+  ops.read = verifyPartRead;
+  ops.shaUpdate = verifyPartShaUpdate;
+  ops.shaFinish = verifyPartShaFinish;
+  ops.ctx = &ctx;
+
+  // Prefer a 4 KB heap buffer for fast SPI reads; fall back to 512 B on stack
+  // so low-heap states (ESP32-C3) never fail verification due to OOM.
+  std::unique_ptr<uint8_t[]> heapBuf(new (std::nothrow) uint8_t[4096]);
+  uint8_t stackBuf[512];
+  uint8_t* scratch = heapBuf ? heapBuf.get() : stackBuf;
+  const size_t scratchCap = heapBuf ? 4096u : sizeof(stackBuf);
+
+  const uint16_t chipId = firmware_flash::runningPartitionChipId();
+  const ota_slot::VerifyResult res =
+      ota_slot::verifyImageStream(dest->size, chipId, scratch, scratchCap, ops);
+
+  mbedtls_sha256_free(&ctx.sha);
+
+  if (res != ota_slot::VerifyResult::OK) {
+    Serial.printf("[FW] Inactive slot %s integrity check failed: %s\n",
+                  dest->label, ota_slot::verifyResultName(res));
+    return false;
+  }
+  return true;
+}
 
 }  // namespace
 
@@ -264,8 +325,13 @@ bool SdFirmwareUpdate::probeOtherSlot(ota_slot::OtaSlotInfo& out) {
 }
 
 bool SdFirmwareUpdate::switchToOtherSlotImmediate(IDisplay& display) {
+  const esp_partition_t* running = esp_ota_get_running_partition();
   const esp_partition_t* dest = esp_ota_get_next_update_partition(nullptr);
-  if (!dest || !ota_boot::switchTo(dest)) {
+  if (!dest || dest == running) return false;
+  if (!verifyPartitionIntegrity(dest)) {
+    return false;
+  }
+  if (!ota_boot::switchTo(dest)) {
     Serial.println("[FW] ota_boot::switchTo failed");
     return false;
   }
@@ -327,8 +393,14 @@ void SdFirmwareUpdate::switchToOtherSlot(IDisplay& display, IInput& input) {
     return;
   }
 
-  Serial.printf("[FW] Instant OTA switch to %s (%s)\n", dest->label,
+  Serial.printf("[FW] Verifying and switching to %s (%s)\n", dest->label,
                 info.hasMeaningfulName() ? info.projectName : "other slot");
+  if (!verifyPartitionIntegrity(dest)) {
+    ui.showMessage("Switch failed", "Other firmware is corrupted.\nReflash from SD card.");
+    waitForDismiss(sleepInput, display);
+    restoreSleep();
+    return;
+  }
   if (!ota_boot::switchTo(dest)) {
     Serial.println("[FW] ota_boot::switchTo failed");
     ui.showMessage("Switch failed", "Could not update OTA boot slot.");
@@ -452,7 +524,13 @@ void SdFirmwareUpdate::run(IDisplay& display, IInput& input, bool recoveryMode) 
         restoreSleep();
         return;
       }
-      if (!dest || !ota_boot::switchTo(dest)) {
+      if (!dest || !verifyPartitionIntegrity(dest)) {
+        ui.showMessage("Switch failed", "Other firmware is corrupted.\nSelect a .bin file to reflash.");
+        waitForDismiss(sleepInput, display);
+        restoreSleep();
+        return;
+      }
+      if (!ota_boot::switchTo(dest)) {
         ui.showMessage("Switch failed", "Could not update OTA boot slot.");
         waitForDismiss(sleepInput, display);
         restoreSleep();
@@ -479,24 +557,29 @@ void SdFirmwareUpdate::run(IDisplay& display, IInput& input, bool recoveryMode) 
     }
 
     // ── CACHE HIT: INSTANT OTA SWITCH (ZERO FLASH WRITES) ─────────────────
-    if (cachedHit) {
+    // Only skip flashing if the inactive flash partition passes full-image
+    // checksum + SHA-256 verification; if a prior write was interrupted and
+    // left a corrupted image with a matching header, fall through and reflash.
+    const esp_partition_t* cachedDest = cachedHit ? esp_ota_get_next_update_partition(nullptr) : nullptr;
+    if (cachedHit && cachedDest && verifyPartitionIntegrity(cachedDest)) {
       std::string prompt(basenameOf(fwPath.c_str()));
       prompt += "\n\nAlready in the other OTA slot.\nSwitch now without reflashing?";
       if (!ui.showConfirmDialog(sleepInput, "Switch firmware?", prompt.c_str(), "eenk")) {
         restoreSleep();
         return;
       }
-      const esp_partition_t* dest = esp_ota_get_next_update_partition(nullptr);
-      if (!dest || !ota_boot::switchTo(dest)) {
+      if (!ota_boot::switchTo(cachedDest)) {
         ui.showMessage("Switch failed", "Could not update OTA boot slot.");
         waitForDismiss(sleepInput, display);
         restoreSleep();
         return;
       }
-      Serial.printf("[FW] Cache hit for %s — instant OTA switch to %s\n", fwPath.c_str(), dest->label);
+      Serial.printf("[FW] Cache hit for %s: verified instant OTA switch to %s\n", fwPath.c_str(), cachedDest->label);
       ui.showMessage("Switching firmware", "Restarting...");
       delay(800);
       ESP.restart();
+    } else if (cachedHit) {
+      Serial.println("[FW] Cached slot failed integrity check; falling back to full SD flash");
     }
 
     // ── CONFIRM ───────────────────────────────────────────────────────────

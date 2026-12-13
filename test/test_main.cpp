@@ -4728,6 +4728,236 @@ void test_ota_slot_desc_parse_and_cache_match(void) {
   }
 }
 
+void test_ota_slot_verify_image_stream() {
+  // Minimal FIPS 180-4 SHA-256 for host-side verification of verifyImageStream()
+  struct TestSha256 {
+    uint32_t h[8] = {0x6a09e667u, 0xbb67ae85u, 0x3c6ef372u, 0xa54ff53au,
+                     0x510e527fu, 0x9b05688cu, 0x1f83d9abu, 0x5be0cd19u};
+    uint8_t block[64] = {};
+    size_t blockLen = 0;
+    uint64_t totalBytes = 0;
+
+    static uint32_t rotr(uint32_t x, uint32_t n) { return (x >> n) | (x << (32 - n)); }
+
+    void compress(const uint8_t b[64]) {
+      static constexpr uint32_t k[64] = {
+          0x428a2f98u, 0x71374491u, 0xb5c0fbcfu, 0xe9b5dba5u, 0x3956c25bu, 0x59f111f1u, 0x923f82a4u, 0xab1c5ed5u,
+          0xd807aa98u, 0x12835b01u, 0x243185beu, 0x550c7dc3u, 0x72be5d74u, 0x80deb1feu, 0x9bdc06a7u, 0xc19bf174u,
+          0xe49b69c1u, 0xefbe4786u, 0x0fc19dc6u, 0x240ca1ccu, 0x2de92c6fu, 0x4a7484aau, 0x5cb0a9dcu, 0x76f988dau,
+          0x983e5152u, 0xa831c66du, 0xb00327c8u, 0xbf597fc7u, 0xc6e00bf3u, 0xd5a79147u, 0x06ca6351u, 0x14292967u,
+          0x27b70a85u, 0x2e1b2138u, 0x4d2c6dfcu, 0x53380d13u, 0x650a7354u, 0x766a0abbu, 0x81c2c92eu, 0x92722c85u,
+          0xa2bfe8a1u, 0xa81a664bu, 0xc24b8b70u, 0xc76c51a3u, 0xd192e819u, 0xd6990624u, 0xf40e3585u, 0x106aa070u,
+          0x19a4c116u, 0x1e376c08u, 0x2748774cu, 0x34b0bcb5u, 0x391c0cb3u, 0x4ed8aa4au, 0x5b9cca4fu, 0x682e6ff3u,
+          0x748f82eeu, 0x78a5636fu, 0x84c87814u, 0x8cc70208u, 0x90befffau, 0xa4506cebu, 0xbef9a3f7u, 0xc67178f2u};
+      uint32_t w[64];
+      for (int i = 0; i < 16; ++i) {
+        w[i] = (uint32_t(b[i * 4]) << 24) | (uint32_t(b[i * 4 + 1]) << 16) |
+               (uint32_t(b[i * 4 + 2]) << 8) | uint32_t(b[i * 4 + 3]);
+      }
+      for (int i = 16; i < 64; ++i) {
+        uint32_t s0 = rotr(w[i - 15], 7) ^ rotr(w[i - 15], 18) ^ (w[i - 15] >> 3);
+        uint32_t s1 = rotr(w[i - 2], 17) ^ rotr(w[i - 2], 19) ^ (w[i - 2] >> 10);
+        w[i] = w[i - 16] + s0 + w[i - 7] + s1;
+      }
+      uint32_t a = h[0], bb = h[1], c = h[2], d = h[3], e = h[4], f = h[5], g = h[6], hh = h[7];
+      for (int i = 0; i < 64; ++i) {
+        uint32_t S1 = rotr(e, 6) ^ rotr(e, 11) ^ rotr(e, 25);
+        uint32_t ch = (e & f) ^ ((~e) & g);
+        uint32_t t1 = hh + S1 + ch + k[i] + w[i];
+        uint32_t S0 = rotr(a, 2) ^ rotr(a, 13) ^ rotr(a, 22);
+        uint32_t maj = (a & bb) ^ (a & c) ^ (bb & c);
+        uint32_t t2 = S0 + maj;
+        hh = g; g = f; f = e; e = d + t1;
+        d = c; c = bb; bb = a; a = t1 + t2;
+      }
+      h[0] += a; h[1] += bb; h[2] += c; h[3] += d;
+      h[4] += e; h[5] += f; h[6] += g; h[7] += hh;
+    }
+
+    void update(const uint8_t *data, size_t len) {
+      totalBytes += len;
+      size_t off = 0;
+      if (blockLen > 0) {
+        size_t take = std::min(64 - blockLen, len);
+        memcpy(block + blockLen, data, take);
+        blockLen += take;
+        off += take;
+        if (blockLen == 64) {
+          compress(block);
+          blockLen = 0;
+        }
+      }
+      while (len - off >= 64) {
+        compress(data + off);
+        off += 64;
+      }
+      if (off < len) {
+        blockLen = len - off;
+        memcpy(block, data + off, blockLen);
+      }
+    }
+
+    void finish(uint8_t out[32]) {
+      uint64_t bits = totalBytes * 8;
+      uint8_t pad = 0x80;
+      update(&pad, 1);
+      uint8_t zero = 0x00;
+      while (blockLen != 56) update(&zero, 1);
+      uint8_t lenBe[8];
+      for (int i = 0; i < 8; ++i) lenBe[i] = static_cast<uint8_t>(bits >> (56 - i * 8));
+      update(lenBe, 8);
+      for (int i = 0; i < 8; ++i) {
+        out[i * 4] = static_cast<uint8_t>(h[i] >> 24);
+        out[i * 4 + 1] = static_cast<uint8_t>(h[i] >> 16);
+        out[i * 4 + 2] = static_cast<uint8_t>(h[i] >> 8);
+        out[i * 4 + 3] = static_cast<uint8_t>(h[i]);
+      }
+    }
+  };
+
+  struct MemCtx {
+    const std::vector<uint8_t> *buf;
+    TestSha256 sha;
+  };
+
+  auto runVerify = [](const std::vector<uint8_t> &img, uint16_t chipId, size_t scratchCap = 64) {
+    MemCtx ctx{&img, TestSha256{}};
+    ota_slot::VerifyOps ops;
+    ops.ctx = &ctx;
+    ops.read = [](void *c, size_t off, uint8_t *dst, size_t len) -> bool {
+      auto *m = static_cast<MemCtx *>(c);
+      if (off > m->buf->size() || len > m->buf->size() - off) return false;
+      memcpy(dst, m->buf->data() + off, len);
+      return true;
+    };
+    ops.shaUpdate = [](void *c, const uint8_t *d, size_t l) {
+      static_cast<MemCtx *>(c)->sha.update(d, l);
+    };
+    ops.shaFinish = [](void *c, uint8_t out[32]) {
+      static_cast<MemCtx *>(c)->sha.finish(out);
+    };
+    std::vector<uint8_t> scratch(scratchCap);
+    return ota_slot::verifyImageStream(img.size(), chipId, scratch.data(), scratch.size(), ops);
+  };
+
+  // Build a valid synthetic 2-segment ESP32 image inside a larger 0xFF-filled partition
+  auto makeSyntheticImage = [](uint16_t chipId, bool hashAppended) {
+    std::vector<uint8_t> img(24, 0);
+    img[0] = 0xE9;
+    img[1] = 2;  // 2 segments
+    img[12] = static_cast<uint8_t>(chipId & 0xFF);
+    img[13] = static_cast<uint8_t>(chipId >> 8);
+    img[23] = hashAppended ? 1 : 0;
+
+    uint8_t xorAcc = ota_slot::kChecksumSeed;
+    auto appendSeg = [&](size_t len, uint8_t seed) {
+      uint8_t hdr[8] = {0, 0, 0, 0,
+                        static_cast<uint8_t>(len & 0xFF),
+                        static_cast<uint8_t>((len >> 8) & 0xFF),
+                        static_cast<uint8_t>((len >> 16) & 0xFF),
+                        static_cast<uint8_t>((len >> 24) & 0xFF)};
+      img.insert(img.end(), hdr, hdr + 8);
+      for (size_t i = 0; i < len; ++i) {
+        uint8_t b = static_cast<uint8_t>((seed + i * 37) & 0xFF);
+        img.push_back(b);
+        xorAcc ^= b;
+      }
+    };
+    appendSeg(300, 0x11);
+    appendSeg(173, 0x77);
+
+    const size_t padEnd = (img.size() + 16u) & ~static_cast<size_t>(15u);
+    img.resize(padEnd, 0);
+    img[padEnd - 1] = xorAcc;
+
+    if (hashAppended) {
+      TestSha256 sha;
+      sha.update(img.data(), img.size());
+      uint8_t digest[32];
+      sha.finish(digest);
+      img.insert(img.end(), digest, digest + 32);
+    }
+
+    // Pad with trailing 0xFF flash bytes to simulate a real OTA partition
+    img.resize(4096, 0xFF);
+    return img;
+  };
+
+  // 1. Valid image with SHA-256 trailer
+  const std::vector<uint8_t> good = makeSyntheticImage(0x0009, true);
+  TEST_ASSERT_EQUAL(ota_slot::VerifyResult::OK, runVerify(good, 0x0009));
+
+  // 2. Wrong chip_id rejected
+  TEST_ASSERT_EQUAL(ota_slot::VerifyResult::BAD_CHIP, runVerify(good, 0x0005));
+
+  // 3. Bad magic rejected
+  {
+    auto bad = good;
+    bad[0] = 0x00;
+    TEST_ASSERT_EQUAL(ota_slot::VerifyResult::BAD_MAGIC, runVerify(bad, 0x0009));
+  }
+
+  // 4. Aborted OTA write (valid header + 0xFF-erased tail) rejected!
+  {
+    auto aborted = good;
+    std::fill(aborted.begin() + 350, aborted.end(), 0xFF);
+    const auto r = runVerify(aborted, 0x0009);
+    TEST_ASSERT_TRUE(r == ota_slot::VerifyResult::BAD_CHECKSUM ||
+                     r == ota_slot::VerifyResult::BAD_SHA);
+  }
+
+  // 5. Two-byte bit-flip that preserves XOR checksum still caught by SHA-256!
+  {
+    auto xorSneaky = good;
+    xorSneaky[40] ^= 0x01;
+    xorSneaky[41] ^= 0x01;  // cancels out XOR checksum!
+    TEST_ASSERT_EQUAL(ota_slot::VerifyResult::BAD_SHA, runVerify(xorSneaky, 0x0009));
+  }
+
+  // 6. Corrupted SHA trailer caught
+  {
+    auto badSha = good;
+    // padEnd = (24 + 8+300 + 8+173 + 16) & ~15 = (513 + 16) & ~15 = 528
+    badSha[528 + 10] ^= 0x80;
+    TEST_ASSERT_EQUAL(ota_slot::VerifyResult::BAD_SHA, runVerify(badSha, 0x0009));
+  }
+
+  // 7. Segment length overflow (0xFFFFFFFF) caught safely without UB
+  {
+    auto overflow = good;
+    overflow[28] = 0xFF;
+    overflow[29] = 0xFF;
+    overflow[30] = 0xFF;
+    overflow[31] = 0xFF;
+    TEST_ASSERT_EQUAL(ota_slot::VerifyResult::BAD_SEGMENTS, runVerify(overflow, 0x0009));
+  }
+
+  // 8. XOR-only image (hashAppended == 0)
+  {
+    auto xorOnly = makeSyntheticImage(0x0005, false);
+    TEST_ASSERT_EQUAL(ota_slot::VerifyResult::OK, runVerify(xorOnly, 0x0005));
+    xorOnly[40] ^= 0x01;
+    TEST_ASSERT_EQUAL(ota_slot::VerifyResult::BAD_CHECKSUM, runVerify(xorOnly, 0x0005));
+  }
+
+  // 9. If a real compiled ESP32 firmware.bin is present, verify it end-to-end too
+  FILE *fp = fopen(".pio/build/x4pro/firmware.bin", "rb");
+  if (fp) {
+    fseek(fp, 0, SEEK_END);
+    long sz = ftell(fp);
+    fseek(fp, 0, SEEK_SET);
+    if (sz > 0) {
+      std::vector<uint8_t> realFw(static_cast<size_t>(sz));
+      TEST_ASSERT_EQUAL(static_cast<size_t>(sz), fread(realFw.data(), 1, realFw.size(), fp));
+      // 0x0009 = ESP32-S3 chip_id
+      TEST_ASSERT_EQUAL(ota_slot::VerifyResult::OK, runVerify(realFw, 0x0009, 4096));
+      realFw[realFw.size() / 2] ^= 0x01;
+      TEST_ASSERT_NOT_EQUAL(ota_slot::VerifyResult::OK, runVerify(realFw, 0x0009, 4096));
+    }
+    fclose(fp);
+  }
+}
+
 #endif
 
 int main(int argc, char **argv) {
@@ -4880,6 +5110,7 @@ int main(int argc, char **argv) {
   RUN_TEST(test_eenk_core_save_store_enk3_and_enk2_upgrade);
   RUN_TEST(test_eenk_core_story_runner);
   RUN_TEST(test_ota_slot_desc_parse_and_cache_match);
+  RUN_TEST(test_ota_slot_verify_image_stream);
 #endif
   UNITY_END();
   return 0;
