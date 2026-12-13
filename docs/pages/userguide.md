@@ -53,12 +53,24 @@ USB-locked devices cannot use the Web Flasher, but you can install and update ee
 
 ## Dual-Booting with CrossPoint
 
-Both the Web Flasher (**Install or Update eenk** → **Dual-boot**) and CrossPoint's SD updater install eenk alongside CrossPoint automatically.
+Both the Web Flasher (**Install or Update eenk** → **Dual-boot**) and CrossPoint's SD updater install eenk alongside CrossPoint (or another compatible firmware) in the device's two OTA slots (`app0` and `app1`) automatically.
 
 ### Switching Firmwares
 
-- **eenk → CrossPoint (~1 second):** Open **Options → Switch Firmware**, or use **Switch to CrossPoint** in the Story Menu (your story progress is saved automatically).
-- **CrossPoint → eenk:** Run CrossPoint's **SD Firmware Update** and pick your eenk `.bin` on the MicroSD card.
+Right now, switching is one-tap from **eenk**, while returning from **CrossPoint or stock firmware** takes an extra step because those firmwares do not yet include a built-in partition switcher:
+
+- **eenk → CrossPoint / other firmware (~1 second):**
+  Open **Options → Switch Firmware**, or select **Switch to CrossPoint** in the Story Menu. Your story progress is saved automatically and the device reboots straight into the other slot.
+- **CrossPoint → eenk (on-device, no computer needed):**
+  1. Make sure you have a copy of the app-only eenk binary on your MicroSD card (outside `/stories`, `/books`, and `/fonts`): `x3x4-firmware.bin` for X3/X4 or `x4pro-firmware.bin` for X4 Pro from the [latest GitHub Release](https://github.com/t0mg/eenk/releases/latest).
+  2. In CrossPoint, open **SD Firmware Update**, pick the eenk `.bin` file, and confirm (~15 seconds). CrossPoint remains installed in its own slot.
+  *(Tip: If you installed dual-boot over USB using the Web Flasher, copy this `.bin` to your MicroSD card once so you can switch back to eenk anytime without a computer.)*
+- **CrossPoint / Stock / other firmware → eenk (over USB, unlocked devices only):**
+  If you don't have the eenk `.bin` on your MicroSD card (or your other firmware has no SD updater, such as stock Xteink firmware):
+  - Open the [eenk Web Flasher](../flasher/), choose **Switch / Restore Firmware**, connect your device, and click **Swap Boot Partition** to flip directly back to eenk's partition without reflashing.
+  - *(Alternatively, you can also use **Switch Partition** on [CrossPoint Debug Tools](https://crosspointreader.com/debug).)*
+- **Other firmwares with a built-in slot switcher:**
+  If your other firmware provides a **Switch Firmware** or **Switch Partition** option, you can boot straight back into eenk from there.
 
 ### Updating Without Losing Dual-Boot
 

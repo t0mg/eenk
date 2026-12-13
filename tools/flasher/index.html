@@ -32,7 +32,7 @@
       <div class="step-indicator active" data-step="1" id="sidebar-step-1">
         <div class="step-dot">1</div>
         <div class="step-label">
-          <strong>Safety</strong>
+          <strong>Intro</strong>
         </div>
       </div>
       <div class="step-indicator" data-step="2" id="sidebar-step-2">
@@ -59,38 +59,35 @@
     <main class="flasher-main" id="flasher-main">
 
       <!-- ════════════════════════════════════════════════════ -->
-      <!-- STEP 1: Safety Warning                               -->
+      <!-- STEP 1: Intro                                        -->
       <!-- ════════════════════════════════════════════════════ -->
       <div class="step-panel active" id="step-1" role="region" aria-labelledby="step1-heading">
-        <span class="step-heading" id="step1-heading">Important disclaimer</span>
+        <span class="step-heading" id="step1-heading">eenk Web Flasher</span>
 
-        <div class="critical-warning" role="alert">
-          <div class="warning-title">
-            <span class="material-symbols-outlined warning-icon">warning</span>
-            READ THIS BEFORE PROCEEDING
-          </div>
+        <div class="intro-box">
           <p>
-            This tool requires a <strong>USB-unlocked Xteink device</strong>.
+            Install, update, back up, or switch firmware on your Xteink e-reader directly from Chrome or Edge over USB.
           </p>
-          <p>
-            <strong>USB-locked device?</strong> You can install eenk from your MicroSD card instead. See the
-            <a href="https://t0mg.github.io/eenk/userguide/#usb-locked-devices" target="_blank"
-              rel="noopener noreferrer">USB-locked guide</a>.
+          <ul class="intro-list">
+            <li>
+              <strong>USB-unlocked devices:</strong> Web Serial flashing requires a USB-unlocked Xteink device.
+              Using a <strong>USB-locked device</strong>? Install and update eenk directly from your MicroSD card
+              instead. See the
+              <a href="https://t0mg.github.io/eenk/userguide/#usb-locked-devices" target="_blank"
+                rel="noopener noreferrer">USB-locked guide</a>.
+            </li>
+            <li>
+              <strong>Dual-boot supported:</strong> Keep stock firmware, CrossPoint, or another compatible firmware
+              installed alongside eenk in the second partition without losing your settings.
+            </li>
+          </ul>
+          <p class="intro-note">
+            <em>Upgrading from eenk 0.1.x? Run <strong>Clean Install</strong> once to migrate to the shared A/B layout.</em>
           </p>
-          <p>
-            <em>Upgrading from eenk 0.1.x? Run <strong>Clean Install</strong> once.</em>
-          </p>
-        </div>
-
-        <div class="confirm-checkbox-row">
-          <input type="checkbox" id="unlock-confirm" aria-required="true" />
-          <label for="unlock-confirm">
-            I understand that this Flasher tool is for USB-unlocked devices only.
-          </label>
         </div>
 
         <div class="nav-btns">
-          <button class="btn btn-primary" id="step1-next" disabled aria-label="Proceed to target selection">
+          <button class="btn btn-primary" id="step1-next" aria-label="Proceed to target selection">
             Next: Select Target →
           </button>
         </div>
@@ -163,13 +160,12 @@
               </span>
             </div>
           </button>
-          <button class="select-card" data-mode="crosspoint" role="radio" aria-checked="false" id="mode-crosspoint">
-            <span class="material-symbols-outlined card-icon">sync</span>
+          <button class="select-card" data-mode="switch" role="radio" aria-checked="false" id="mode-switch">
+            <span class="material-symbols-outlined card-icon">swap_horiz</span>
             <div>
-              <span class="card-title">Restore Stock / CrossPoint</span>
+              <span class="card-title">Switch / Restore Firmware</span>
               <span class="card-desc" style="display:block;margin-top:0.35rem;">
-                Switch back directly on your device (<strong>Options → Switch Firmware</strong>), or restore stock
-                firmware over USB.
+                Swap the active boot partition between eenk and your other firmware over USB, or restore stock firmware.
               </span>
             </div>
           </button>
@@ -211,20 +207,22 @@
           </p>
         </div>
 
-        <!-- CrossPoint binary section (shown only for crosspoint mode) -->
-        <div id="crosspoint-section" style="display:none;">
+        <!-- Switch / Restore info (shown only for switch mode) -->
+        <div id="switch-restore-section" style="display:none;">
           <div class="crosspoint-guide-box">
             <h3>
-              Restore Stock / CrossPoint
+              Swap Boot Partition or Restore Stock
             </h3>
             <p>
-              <strong>Dual-booting?</strong> You don't need USB. Switch back directly on your device via
-              <strong>Options → Switch Firmware</strong> (or from the Story Menu).
+              <strong>Dual-booting?</strong> Connect your device below and click <strong>Swap Boot Partition</strong> to
+              flip between eenk and your other installed firmware without reflashing.
             </p>
             <p>
-              To restore stock firmware, repair a broken install, or restore a full backup over USB, use
-              <strong>Repair a device</strong> or <strong>Restore full flash</strong> on the CrossPoint Debug Tools
-              page:
+              <em>From inside eenk, you can also switch directly on-device via <strong>Options → Switch Firmware</strong>.</em>
+            </p>
+            <p>
+              Need to restore stock firmware, repair a broken install, or restore a full backup? Use
+              <strong>Repair a device</strong> or <strong>Restore full flash</strong> on CrossPoint Debug Tools:
             </p>
             <div style="margin-top:0.35rem;">
               <a href="https://crosspointreader.com/debug" target="_blank" rel="noopener noreferrer"
@@ -287,6 +285,35 @@
           </div>
         </div>
 
+        <!-- Swap Boot Partition confirmation (shown in switch mode after inspecting slots) -->
+        <div class="slot-confirm-box" id="swap-confirm-box" style="display:none;" role="dialog"
+          aria-labelledby="swap-confirm-title">
+          <h3 id="swap-confirm-title">
+            <span class="material-symbols-outlined">swap_horiz</span>
+            <span>Swap active boot partition</span>
+          </h3>
+          <div class="swap-summary">
+            <div class="swap-slot-row">
+              <span class="swap-slot-badge">Active now</span>
+              <span id="swap-current-slot"></span>
+            </div>
+            <div class="swap-slot-row swap-slot-target">
+              <span class="swap-slot-badge accent">Switch to</span>
+              <span id="swap-target-slot"></span>
+            </div>
+          </div>
+          <p class="swap-note">
+            Only updates the 4 KB boot selector (<code>otadata</code>). Neither firmware nor your SD card files are modified.
+          </p>
+          <div class="slot-confirm-actions">
+            <button class="btn btn-ghost" id="swap-confirm-cancel" type="button">Cancel</button>
+            <button class="btn btn-primary" id="swap-confirm-proceed" type="button">
+              <span class="material-symbols-outlined">swap_horiz</span>
+              <span id="swap-confirm-proceed-label">Switch Boot Partition</span>
+            </button>
+          </div>
+        </div>
+
         <!-- Progress -->
         <div class="progress-section" id="progress-section" style="display:none;" aria-live="polite">
           <div class="progress-label">
@@ -303,6 +330,18 @@
         <div class="flash-done" id="flash-done" style="display:none;" role="status">
           <h3 id="done-title">Firmware flashed successfully!</h3>
           <p id="done-desc" style="font-size:0.9rem;">The device is rebooting. You may disconnect it now.</p>
+          <div class="done-dualboot-tip" id="done-dualboot-tip" style="display:none;">
+            <p id="done-dualboot-text"></p>
+            <div class="done-dualboot-links">
+              <a id="done-download-bin" href="#" download class="btn btn-secondary" style="display:none;">
+                <span class="material-symbols-outlined">download</span> Save .bin for SD card
+              </a>
+              <a href="https://t0mg.github.io/eenk/userguide/#dual-booting-with-crosspoint" target="_blank"
+                rel="noopener noreferrer" class="btn btn-ghost">
+                <span class="material-symbols-outlined">open_in_new</span> Dual-Boot Guide
+              </a>
+            </div>
+          </div>
           <button class="btn btn-secondary" id="flash-again-btn">Flash Again</button>
         </div>
 

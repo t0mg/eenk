@@ -20,20 +20,6 @@ const RELEASES_API = `https://api.github.com/repos/${GITHUB_REPO}/releases`;
 const PAGES_BASE = 'https://t0mg.github.io/eenk';
 const FLASH_BAUD = 921600;
 
-/** CrossPoint / Xteink stock firmware download pages per target */
-const CROSSPOINT_LINKS = {
-  X3: 'https://www.crosspoint.fr/firmware',
-  X4: 'https://www.crosspoint.fr/firmware',
-  X4Pro: 'https://www.crosspoint.fr/firmware',
-};
-
-/** Auto-download URL patterns (attempt before requesting manual upload) */
-const CROSSPOINT_AUTO_URLS = {
-  X3: null,  // Fill in if a direct-download URL becomes available
-  X4: null,
-  X4Pro: null,
-};
-
 /* ── Context Detection ──────────────────────────────────────────── */
 const IS_ELECTRON = (
   (typeof window !== 'undefined' && typeof window.electronBridge !== 'undefined') ||
@@ -61,7 +47,7 @@ function emitMetric(e, d1 = '', d2 = '', d3 = '') {
 const state = {
   step: 1,
   target: null,   // 'X3' | 'X4' | 'X4Pro'
-  mode: null,   // 'install' | 'factory' | 'backup' | 'crosspoint'
+  mode: null,   // 'install' | 'factory' | 'backup' | 'switch'
   releaseTag: null,
   manifest: null,
   port: null,
@@ -71,7 +57,6 @@ const state = {
   showAllReleases: false,
   stableReleases: [],
   allReleases: [],
-  crosspointBinaryData: null,  // ArrayBuffer from file picker or auto-download
 };
 
 /* ── DOM references ─────────────────────────────────────────────── */
@@ -82,7 +67,6 @@ const stepPanels = [1, 2, 3, 4].map(n => $id(`step-${n}`));
 const sidebarSteps = [1, 2, 3, 4].map(n => $id(`sidebar-step-${n}`));
 
 // Step 1
-const unlockConfirm = $id('unlock-confirm');
 const step1Next = $id('step1-next');
 
 // Step 2
@@ -100,7 +84,7 @@ const versionSelect = $id('version-select');
 const showAllBtn = $id('show-all-versions');
 const versionError = $id('version-error');
 const versionSection = $id('version-section');
-const crosspointSection = $id('crosspoint-section');
+const switchRestoreSection = $id('switch-restore-section');
 const connectRow = $id('connect-row');
 const connectBtn = $id('connect-btn');
 const disconnectBtn = $id('disconnect-btn');
@@ -114,6 +98,9 @@ const progressLabel = $id('progress-label-text');
 const progressPct = $id('progress-pct');
 const flashLog = $id('flash-log');
 const flashDone = $id('flash-done');
+const doneDualbootTip = $id('done-dualboot-tip');
+const doneDualbootText = $id('done-dualboot-text');
+const doneDownloadBin = $id('done-download-bin');
 const flashAgainBtn = $id('flash-again-btn');
 const summaryTarget = $id('summary-target');
 const summaryMode = $id('summary-mode');
@@ -127,6 +114,12 @@ const overwriteOptionTitle = $id('overwrite-option-title');
 const overwriteOptionDesc = $id('overwrite-option-desc');
 const slotConfirmCancel = $id('slot-confirm-cancel');
 const slotConfirmProceed = $id('slot-confirm-proceed');
+const swapConfirmBox = $id('swap-confirm-box');
+const swapCurrentSlot = $id('swap-current-slot');
+const swapTargetSlot = $id('swap-target-slot');
+const swapConfirmCancel = $id('swap-confirm-cancel');
+const swapConfirmProceed = $id('swap-confirm-proceed');
+const swapConfirmProceedLabel = $id('swap-confirm-proceed-label');
 
 /* ── Navigation ─────────────────────────────────────────────────── */
 function goToStep(n) {
@@ -146,11 +139,7 @@ function goToStep(n) {
   if (n === 4) renderStep4();
 }
 
-/* ── Step 1: Safety Gate ────────────────────────────────────────── */
-unlockConfirm.addEventListener('change', () => {
-  step1Next.disabled = !unlockConfirm.checked;
-});
-
+/* ── Step 1: Intro ──────────────────────────────────────────────── */
 step1Next.addEventListener('click', () => goToStep(2));
 
 /* ── Step 2: Target ─────────────────────────────────────────────── */
@@ -193,25 +182,30 @@ function renderStep4() {
   summaryMode.textContent = {
     install: 'Install or Update eenk',
     factory: 'Clean Install (Erase All)',
-    crosspoint: 'Restore Stock / CrossPoint',
+    switch: 'Switch / Restore Firmware',
     backup: 'Backup Full Flash',
   }[state.mode] || '—';
 
-  const isCrosspoint = state.mode === 'crosspoint';
+  const isSwitch = state.mode === 'switch';
   const isBackup = state.mode === 'backup';
-  versionSection.style.display = (isCrosspoint || isBackup) ? 'none' : '';
-  crosspointSection.style.display = isCrosspoint ? '' : 'none';
+  versionSection.style.display = (isSwitch || isBackup) ? 'none' : '';
+  if (switchRestoreSection) switchRestoreSection.style.display = isSwitch ? '' : 'none';
 
-  if (connectRow) connectRow.style.display = isCrosspoint ? 'none' : '';
-  flashBtn.style.display = isCrosspoint ? 'none' : '';
+  if (connectRow) connectRow.style.display = '';
+  flashBtn.style.display = '';
 
-  flashBtn.innerHTML = isBackup
-    ? '<span class="material-symbols-outlined">download</span> Backup Now'
-    : '<span class="material-symbols-outlined">bolt</span> Flash Now';
+  if (isBackup) {
+    flashBtn.innerHTML = '<span class="material-symbols-outlined">download</span> Backup Now';
+  } else if (isSwitch) {
+    flashBtn.innerHTML = '<span class="material-symbols-outlined">swap_horiz</span> Swap Boot Partition';
+  } else {
+    flashBtn.innerHTML = '<span class="material-symbols-outlined">bolt</span> Flash Now';
+  }
 
   if (slotConfirmBox) slotConfirmBox.style.display = 'none';
+  if (swapConfirmBox) swapConfirmBox.style.display = 'none';
 
-  if (!isCrosspoint && !isBackup) {
+  if (!isSwitch && !isBackup) {
     loadReleases();
   }
 
@@ -356,14 +350,16 @@ function updateFlashButton() {
   const hasPort = !!state.port;
   const hasTarget = !!state.target;
   const hasMode = !!state.mode;
-  const hasVersion = (state.mode === 'crosspoint' || state.mode === 'backup') ? true : !!versionSelect.value;
+  const hasVersion = (state.mode === 'switch' || state.mode === 'backup') ? true : !!versionSelect.value;
   flashBtn.disabled = !(hasPort && hasTarget && hasMode && hasVersion);
 }
 
 function resetProgressUI() {
   flashDone.style.display = 'none';
+  if (doneDualbootTip) doneDualbootTip.style.display = 'none';
   progressSection.style.display = 'none';
   if (slotConfirmBox) slotConfirmBox.style.display = 'none';
+  if (swapConfirmBox) swapConfirmBox.style.display = 'none';
   clearProgressActivity();
   progressBar.style.width = '0%';
   progressBar.setAttribute('aria-valuenow', 0);
@@ -415,6 +411,7 @@ async function startFlash() {
   step4Back.disabled = true;
   flashDone.style.display = 'none';
   if (slotConfirmBox) slotConfirmBox.style.display = 'none';
+  if (swapConfirmBox) swapConfirmBox.style.display = 'none';
   progressSection.style.display = '';
   flashLog.textContent = '';
   setIndeterminateProgress('Connecting to device…');
@@ -427,13 +424,15 @@ async function startFlash() {
     log(`${mi('check_circle')} Chip detected: ${chip || 'connected'}`, 'info');
 
     let cancelled = false;
-    if (state.mode === 'crosspoint') {
-      await flashCrosspoint(loader);
+    let flashResult = null;
+    if (state.mode === 'switch') {
+      flashResult = await flashSwapPartition(loader);
+      if (flashResult && flashResult.cancelled) cancelled = true;
     } else if (state.mode === 'backup') {
       await backupFullFlash(loader);
     } else {
-      const res = await flashFromManifest(loader);
-      if (res && res.cancelled) cancelled = true;
+      flashResult = await flashFromManifest(loader);
+      if (flashResult && flashResult.cancelled) cancelled = true;
     }
 
     if (cancelled) {
@@ -467,15 +466,43 @@ async function startFlash() {
       if (doneDesc) doneDesc.textContent = 'The backup file has been saved to your downloads.';
       if (flashAgainBtn) flashAgainBtn.textContent = 'Backup Again';
       log(`${mi('check_circle')} Flash backup complete! You may now close or disconnect.`, 'success');
+    } else if (state.mode === 'switch' && flashResult?.swappedTo) {
+      if (doneTitle) doneTitle.textContent = `Switched boot partition to ${flashResult.swappedTo}!`;
+      if (doneDesc) {
+        doneDesc.textContent =
+          `The device is rebooting into ${flashResult.swappedTo} (${flashResult.swappedPartition}). You may disconnect it now.`;
+      }
+      if (flashAgainBtn) flashAgainBtn.textContent = 'Swap Again';
+      log(`${mi('check_circle')} Boot partition switched to ${flashResult.swappedTo}. Device is rebooting.`, 'success');
     } else {
       if (doneTitle) doneTitle.textContent = 'Firmware flashed successfully!';
       if (doneDesc) doneDesc.textContent = 'The device is rebooting. You may disconnect it now.';
       if (flashAgainBtn) flashAgainBtn.textContent = 'Flash Again';
       log(`${mi('check_circle')} All done! Device is rebooting.`, 'success');
     }
+
+    if (doneDualbootTip && flashResult?.dualBootOtherName) {
+      const other = flashResult.dualBootOtherName;
+      if (doneDualbootText) {
+        doneDualbootText.textContent =
+          `Dual-boot with ${other}: switch to ${other} anytime from Options → Switch Firmware in eenk. ` +
+          `To switch back from ${other} to eenk, use Switch / Restore Firmware here over USB, ` +
+          `or keep the eenk .bin on your MicroSD card (outside /stories, /books, and /fonts) and run ${other}'s SD Firmware Update.`;
+      }
+      if (doneDownloadBin && flashResult.appUrl) {
+        doneDownloadBin.href = flashResult.appUrl;
+        doneDownloadBin.setAttribute('download', flashResult.appUrl.split('/').pop() || 'eenk-firmware.bin');
+        doneDownloadBin.style.display = '';
+      } else if (doneDownloadBin) {
+        doneDownloadBin.style.display = 'none';
+      }
+      doneDualbootTip.style.display = '';
+    } else if (doneDualbootTip) {
+      doneDualbootTip.style.display = 'none';
+    }
     flashDone.style.display = '';
 
-    const metricRelease = (state.mode === 'crosspoint' || state.mode === 'backup') ? '' : (state.releaseTag || '');
+    const metricRelease = (state.mode === 'switch' || state.mode === 'backup') ? '' : (state.releaseTag || '');
     emitMetric('flash_complete', state.target || '', state.mode || '', metricRelease);
 
     await closePort();
@@ -486,16 +513,18 @@ async function startFlash() {
 
   } catch (err) {
     clearProgressActivity();
-    progressLabel.textContent = `${state.mode === 'backup' ? 'Backup' : 'Flash'} failed`;
-    const metricRelease = (state.mode === 'crosspoint' || state.mode === 'backup') ? '' : (state.releaseTag || '');
+    const opLabel = state.mode === 'backup' ? 'Backup' : (state.mode === 'switch' ? 'Switch' : 'Flash');
+    progressLabel.textContent = `${opLabel} failed`;
+    const metricRelease = (state.mode === 'switch' || state.mode === 'backup') ? '' : (state.releaseTag || '');
     emitMetric('flash_error', state.target || '', state.mode || '', metricRelease);
-    log(`${mi('error')} ${state.mode === 'backup' ? 'Backup' : 'Flash'} failed: ${err.message}`, 'error');
+    log(`${mi('error')} ${opLabel} failed: ${err.message}`, 'error');
     console.error(err);
     flashBtn.disabled = false;
   } finally {
     state.flashing = false;
     step4Back.disabled = false;
     if (slotConfirmBox) slotConfirmBox.style.display = 'none';
+    if (swapConfirmBox) swapConfirmBox.style.display = 'none';
     updateFlashButton();
   }
 }
@@ -618,12 +647,14 @@ function promptSlotStrategy(previewPlan) {
       slotConfirmHeading.textContent = `Dual-boot detected (${otherName} + eenk)`;
       dualbootOptionTitle.textContent = `Update eenk & keep ${otherName}`;
       dualbootOptionDesc.textContent =
-        `Updates eenk while keeping ${otherName} installed. Switch anytime from Options → Switch Firmware.`;
+        `Updates eenk while keeping ${otherName} installed. Switch to ${otherName} from Options → Switch Firmware; ` +
+        `return to eenk via ${otherName}'s SD Firmware Update (or USB).`;
     } else {
       slotConfirmHeading.textContent = `${otherName} detected`;
       dualbootOptionTitle.textContent = `Dual-boot with ${otherName}`;
       dualbootOptionDesc.textContent =
-        `Install eenk alongside ${otherName}. Switch back anytime from Options → Switch Firmware.`;
+        `Install eenk alongside ${otherName}. Switch to ${otherName} from Options → Switch Firmware; ` +
+        `return to eenk via ${otherName}'s SD Firmware Update (or USB).`;
     }
 
     overwriteOptionTitle.textContent = `Overwrite ${otherName}`;
@@ -666,29 +697,54 @@ function promptSlotStrategy(previewPlan) {
   });
 }
 
-async function flashOtaInstall(loader, entry, releaseLabel = '') {
-  const H = window.EenkOtaHelpers;
-  if (!H) {
-    throw new Error('Internal error: OTA helper module failed to load.');
-  }
+function promptSwapConfirm(plan) {
+  return new Promise((resolve) => {
+    swapCurrentSlot.textContent = `${plan.currentSlot.displayName} (${plan.currentPartition.label})`;
+    swapTargetSlot.textContent = `${plan.targetSlot.displayName} (${plan.targetPartition.label})`;
+    swapConfirmProceedLabel.textContent = `Switch to ${plan.targetSlot.shortName}`;
 
-  // 1. Inspect device partition table, otadata, and both OTA slot headers.
-  setProgress(2, 'Reading partition table…');
+    const cleanup = (confirmed) => {
+      swapConfirmCancel.removeEventListener('click', onCancel);
+      swapConfirmProceed.removeEventListener('click', onProceed);
+      swapConfirmBox.style.display = 'none';
+      resolve(confirmed);
+    };
+
+    const onCancel = () => cleanup(false);
+    const onProceed = () => cleanup(true);
+
+    swapConfirmCancel.addEventListener('click', onCancel);
+    swapConfirmProceed.addEventListener('click', onProceed);
+
+    swapConfirmBox.style.display = '';
+    swapConfirmBox.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+  });
+}
+
+async function inspectOtaSlots(loader, H, { validateForTarget = false, progressBase = 2, progressEnd = 15 } = {}) {
+  const stepPct = (frac) => Math.round(progressBase + frac * (progressEnd - progressBase));
+
+  setProgress(stepPct(0), 'Reading partition table…');
   log(`${mi('search')} Reading partition table and OTA slots (this can take up to 20 seconds)…`, 'info');
 
   const partBuf = await readFlashWithRetry(loader, H.PARTITION_TABLE_OFFSET, H.PARTITION_TABLE_READ_SIZE);
   const partTable = H.parsePartitionTable(partBuf);
 
-  const layoutCheck = H.validatePartitionLayout({ target: state.target, partTable });
-  if (!layoutCheck.ok) {
-    throw new Error(layoutCheck.error);
+  if (validateForTarget) {
+    const layoutCheck = H.validatePartitionLayout({ target: state.target, partTable });
+    if (!layoutCheck.ok) {
+      throw new Error(layoutCheck.error);
+    }
+  } else if (!partTable.otaData || partTable.otaData.size < 2 * H.OTADATA_SECTOR_SIZE ||
+      !partTable.ota0 || !partTable.ota1) {
+    throw new Error('Incompatible or legacy partition table detected. This device does not have dual A/B OTA slots.');
   }
 
-  setProgress(4, 'Reading boot slot state (otadata)…');
+  setProgress(stepPct(0.15), 'Reading boot slot state (otadata)…');
   const otaDataBuf = await readFlashWithRetry(loader, partTable.otaData.offset, 2 * H.OTADATA_SECTOR_SIZE);
   const otaState = H.parseOtaData(otaDataBuf);
 
-  setProgress(5, `Reading ${partTable.ota0.label} & ${partTable.ota1.label} headers…`);
+  setProgress(stepPct(0.25), `Reading ${partTable.ota0.label} & ${partTable.ota1.label} headers…`);
   const slot0Buf = await readFlashWithRetry(loader, partTable.ota0.offset, H.APP_DESC_PROBE_SIZE);
   const slot1Buf = await readFlashWithRetry(loader, partTable.ota1.offset, H.APP_DESC_PROBE_SIZE);
   let slot0 = H.parseAppDesc(slot0Buf);
@@ -725,7 +781,7 @@ async function flashOtaInstall(loader, entry, releaseLabel = '') {
     const renderScanStatus = () => {
       const overallRead = Math.min(totalScanBytes, completedScanBytes + activeSlotRead);
       const overallFrac = totalScanBytes > 0 ? overallRead / totalScanBytes : 1;
-      const barPct = Math.round(6 + overallFrac * 9);
+      const barPct = stepPct(0.3 + overallFrac * 0.7);
       const slotPct = activeSlotTotal > 0 ? Math.min(100, Math.round((activeSlotRead / activeSlotTotal) * 100)) : 100;
       const slotKbRead = Math.round(activeSlotRead / 1024);
       const slotKbTotal = Math.round(activeSlotTotal / 1024);
@@ -779,6 +835,77 @@ async function flashOtaInstall(loader, entry, releaseLabel = '') {
     `${partTable.ota1.label} = ${slot1.displayName}${s1Tag}`,
     'info'
   );
+
+  return { partTable, otaState, slot0, slot1 };
+}
+
+async function flashSwapPartition(loader) {
+  const H = window.EenkOtaHelpers;
+  if (!H) {
+    throw new Error('Internal error: OTA helper module failed to load.');
+  }
+
+  const { partTable, otaState, slot0, slot1 } = await inspectOtaSlots(loader, H, {
+    validateForTarget: false,
+    progressBase: 5,
+    progressEnd: 55,
+  });
+
+  const plan = H.planOtaSwap({ partTable, otaState, slot0, slot1 });
+  if (!plan.ok) {
+    throw new Error(plan.error);
+  }
+
+  setProgress(60, `Ready to switch from ${plan.currentSlot.shortName} to ${plan.targetSlot.shortName}. Confirm below…`);
+  log(
+    `${mi('help')} Ready to switch boot slot: ${plan.currentSlot.displayName} (${plan.currentPartition.label}) → ` +
+    `${plan.targetSlot.displayName} (${plan.targetPartition.label}). Waiting for confirmation…`,
+    'info'
+  );
+
+  const confirmed = await promptSwapConfirm(plan);
+  if (!confirmed) {
+    log(`${mi('info')} Cancelled by user. Rebooting device…`, 'info');
+    await loader.hardReset();
+    return { cancelled: true };
+  }
+
+  const otaSectorBytes = H.buildOtaDataSector(plan.newSeq);
+  const sectorHex = `0x${plan.otaSectorAddr.toString(16)}`;
+  setProgress(80, `Updating boot slot to ${plan.targetSlot.shortName} (${plan.targetPartition.label})…`);
+  log(`${mi('bolt')} Writing otadata sector at ${sectorHex} (seq=${plan.newSeq} → ${plan.targetPartition.label})…`, 'info');
+
+  await loader.writeFlash({
+    fileArray: [{ data: loader.ui8ToBstr(otaSectorBytes), address: plan.otaSectorAddr }],
+    flashSize: 'keep',
+    eraseAll: false,
+    compress: true,
+    reportProgress: (_fileIdx, written, total) => {
+      const frac = total > 0 ? Math.min(1, written / total) : 1;
+      setProgress(Math.round(80 + frac * 20), `Updating boot slot to ${plan.targetSlot.shortName}…`);
+    },
+  });
+
+  await loader.hardReset();
+  return {
+    cancelled: false,
+    swappedTo: plan.targetSlot.displayName,
+    swappedPartition: plan.targetPartition.label,
+  };
+}
+
+async function flashOtaInstall(loader, entry, releaseLabel = '') {
+  const H = window.EenkOtaHelpers;
+  if (!H) {
+    throw new Error('Internal error: OTA helper module failed to load.');
+  }
+
+  // 1. Inspect device partition table, otadata, and both OTA slot headers.
+  const { partTable, otaState, slot0, slot1 } = await inspectOtaSlots(loader, H, {
+    validateForTarget: true,
+    progressBase: 2,
+    progressEnd: 15,
+  });
 
   // 2. Preview install plan and ask user to confirm Dual-Boot vs Overwrite when another firmware is present.
   const previewPlan = H.planOtaInstall({
@@ -883,7 +1010,17 @@ async function flashOtaInstall(loader, entry, releaseLabel = '') {
 
   log(`${mi('check_circle')} eenk flashed to ${plan.targetPartition.label} and set as active boot slot.`, 'success');
   await loader.hardReset();
-  return { cancelled: false };
+  const isDualBoot = (
+    plan.strategy === 'dualboot' &&
+    plan.otherFirmwarePresent &&
+    plan.otherShortName &&
+    plan.otherShortName !== 'empty'
+  );
+  return {
+    cancelled: false,
+    dualBootOtherName: isDualBoot ? plan.otherShortName : '',
+    appUrl: url,
+  };
 }
 
 async function flashFromManifest(loader) {
@@ -933,33 +1070,6 @@ async function flashFromManifest(loader) {
   });
 
   log(`${mi('check_circle')} All binaries written.`, 'success');
-  await loader.hardReset();
-}
-
-async function flashCrosspoint(loader) {
-  if (!state.crosspointBinaryData) {
-    throw new Error('No CrossPoint binary selected.');
-  }
-  log(`${mi('delete')} Erasing flash & restoring stock firmware…`, 'info');
-  setProgress(10, 'Writing stock firmware…');
-
-  const fileArray = [{
-    data: loader.ui8ToBstr(new Uint8Array(state.crosspointBinaryData)),
-    address: 0x0
-  }];
-
-  await loader.writeFlash({
-    fileArray,
-    flashSize: 'keep',
-    eraseAll: true,
-    compress: true,
-    reportProgress: (fileIdx, written, total) => {
-      const pct = total > 0 ? Math.round((written / total) * 100) : 0;
-      setProgress(10 + Math.round(pct * 0.85), `Writing stock firmware (${pct}%)…`);
-    }
-  });
-
-  log(`${mi('check_circle')} Stock firmware written.`, 'success');
   await loader.hardReset();
 }
 

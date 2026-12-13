@@ -410,6 +410,58 @@
     };
   }
 
+  /**
+   * Plan an instant OTA boot-slot swap (flipping otadata to the other slot without
+   * erasing or writing either app partition).
+   */
+  function planOtaSwap({ partTable, otaState, slot0, slot1 }) {
+    if (!partTable || !partTable.otaData || partTable.otaData.size < 2 * OTADATA_SECTOR_SIZE ||
+        !partTable.ota0 || !partTable.ota1) {
+      return {
+        ok: false,
+        error: 'Incompatible or legacy partition table detected. This device does not have dual A/B OTA slots to switch between.',
+      };
+    }
+
+    const slots = [slot0, slot1];
+    const parts = [partTable.ota0, partTable.ota1];
+    const currentOtaIdx = otaState.activeOtaIdx === 1 ? 1 : 0;
+    const targetOtaIdx = 1 - currentOtaIdx;
+
+    const currentPartition = parts[currentOtaIdx];
+    const currentSlot = slots[currentOtaIdx];
+    const targetPartition = parts[targetOtaIdx];
+    const targetSlot = slots[targetOtaIdx];
+
+    if (!targetSlot || !targetSlot.valid) {
+      return {
+        ok: false,
+        error: `Cannot switch: the inactive slot (${targetPartition.label}) is empty or does not contain a valid firmware image.`,
+      };
+    }
+
+    let newSeq = otaState.activeSeq + 1;
+    while (((newSeq - 1) % 2) !== targetOtaIdx) {
+      newSeq++;
+    }
+
+    const otaSectorIdx = (otaState.activeSlotIdx === 0) ? 1 : 0;
+    const otaSectorAddr = partTable.otaData.offset + otaSectorIdx * OTADATA_SECTOR_SIZE;
+
+    return {
+      ok: true,
+      currentOtaIdx,
+      currentPartition,
+      currentSlot,
+      targetOtaIdx,
+      targetPartition,
+      targetSlot,
+      newSeq,
+      otaSectorIdx,
+      otaSectorAddr,
+    };
+  }
+
   return {
     PARTITION_TABLE_OFFSET,
     PARTITION_TABLE_READ_SIZE,
@@ -425,5 +477,6 @@
     applyKnownFirmwareName,
     validatePartitionLayout,
     planOtaInstall,
+    planOtaSwap,
   };
 }));

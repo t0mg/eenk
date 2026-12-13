@@ -191,73 +191,36 @@ body.electron-embed .flasher-main {
   align-items: flex-start;
 }
 
-/* ── Warning Box (Step 1) ───────────────────────────────────── */
-.critical-warning {
-  background: var(--color-accent-light);
-  border: var(--border-accent);
-  box-shadow: var(--shadow-hard-accent);
+/* ── Intro Box (Step 1) ─────────────────────────────────────── */
+.intro-box {
+  background: var(--color-bg);
+  border: var(--border);
+  box-shadow: var(--shadow-hard);
   padding: 1.5rem;
   display: flex;
   flex-direction: column;
-  gap: 0.75rem;
+  gap: 0.9rem;
 }
 
-.critical-warning .warning-title {
-  font-family: var(--font-heading);
-  font-size: 1rem;
-  font-weight: 800;
-  text-transform: uppercase;
-  letter-spacing: 0.04em;
-  display: flex;
-  align-items: center;
-  gap: 0.5rem;
-}
-
-.critical-warning .warning-title .warning-icon {
-  font-size: 1.25rem;
-}
-
-.critical-warning p {
+.intro-box p {
   margin: 0;
-  font-size: 0.9rem;
+  font-size: 0.92rem;
   line-height: 1.6;
-  opacity: 0.95;
 }
 
-.critical-warning strong {
-  font-weight: 700;
-}
-
-.critical-warning em {
-  font-style: italic;
-  opacity: 0.8;
-  font-size: 0.85rem;
-}
-
-.confirm-checkbox-row {
+.intro-list {
+  margin: 0;
+  padding-left: 1.25rem;
   display: flex;
-  align-items: flex-start;
-  gap: 0.75rem;
-  padding: 1rem 1.25rem;
-  border: var(--border);
-  background: var(--color-bg);
-  box-shadow: var(--shadow-hard-sm);
-}
-
-.confirm-checkbox-row input[type="checkbox"] {
-  width: 20px;
-  height: 20px;
-  flex-shrink: 0;
-  margin-top: 0.1rem;
-  accent-color: var(--color-accent);
-  cursor: pointer;
-}
-
-.confirm-checkbox-row label {
+  flex-direction: column;
+  gap: 0.65rem;
   font-size: 0.9rem;
-  font-weight: 600;
-  cursor: pointer;
-  line-height: 1.4;
+  line-height: 1.55;
+}
+
+.intro-note {
+  font-size: 0.85rem;
+  opacity: 0.85;
 }
 
 /* ── Target / Mode Selection Cards ─────────────────────────── */
@@ -712,6 +675,55 @@ body.electron-embed .flash-log {
   margin-top: 0.25rem;
 }
 
+.swap-summary {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+}
+
+.swap-slot-row {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  padding: 0.65rem 0.9rem;
+  border: var(--border);
+  background: var(--color-bg);
+  font-size: 0.88rem;
+  font-weight: 600;
+}
+
+.swap-slot-row.swap-slot-target {
+  border-color: var(--color-accent);
+  background: var(--color-accent-light);
+  box-shadow: 3px 3px 0 var(--color-accent);
+}
+
+.swap-slot-badge {
+  font-family: var(--font-heading);
+  font-size: 0.68rem;
+  font-weight: 800;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  padding: 0.15rem 0.45rem;
+  border: 1px solid var(--color-border);
+  background: var(--color-light);
+  color: var(--color-fg);
+  flex-shrink: 0;
+}
+
+.swap-slot-badge.accent {
+  background: var(--color-accent);
+  border-color: var(--color-accent);
+  color: #fff;
+}
+
+.swap-note {
+  margin: 0;
+  font-size: 0.82rem;
+  line-height: 1.5;
+  opacity: 0.88;
+}
+
 /* ── Summary (done state) ───────────────────────────────────── */
 .flash-done {
   border: 2px solid var(--color-success);
@@ -733,6 +745,31 @@ body.electron-embed .flash-log {
   margin: 0;
   border: none;
   padding: 0;
+}
+
+.done-dualboot-tip {
+  width: 100%;
+  box-sizing: border-box;
+  border: var(--border);
+  background: var(--color-bg);
+  color: var(--color-fg);
+  padding: 0.9rem 1rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.65rem;
+}
+
+.done-dualboot-tip p {
+  margin: 0;
+  font-size: 0.84rem;
+  line-height: 1.5;
+}
+
+.done-dualboot-links {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  align-items: center;
 }
 
 /* ── Responsive ─────────────────────────────────────────────── */

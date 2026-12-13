@@ -351,6 +351,80 @@ test('planOtaInstall: eenk-only device skips confirmation and oversized binary i
   assert.equal(tooBig.needsCleanInstall, true);
 });
 
+test('planOtaSwap: swaps active OTA slot cleanly and rejects empty inactive slot or legacy layout', () => {
+  const pt = H.parsePartitionTable(buildPartitionTableBin(STANDARD_AB_PARTITIONS));
+  const legacy = H.parsePartitionTable(buildPartitionTableBin(LEGACY_01X_PARTITIONS));
+  const cpSlot = H.applyKnownFirmwareName(
+    H.parseAppDesc(buildAppHeader({ projectName: 'arduino-lib-builder', version: '1.0' })),
+    'CrossPoint'
+  );
+  const eenkSlot = H.parseAppDesc(buildAppHeader({ projectName: 'eenk', version: 'v0.2.2' }));
+  const emptySlot = H.parseAppDesc(new Uint8Array(512).fill(0xFF));
+
+  // CrossPoint active in app0 -> swaps to eenk in app1
+  const toEenk = H.planOtaSwap({
+    partTable: pt,
+    otaState: { activeSlotIdx: 0, activeSeq: 1, activeOtaIdx: 0 },
+    slot0: cpSlot,
+    slot1: eenkSlot,
+  });
+  assert.equal(toEenk.ok, true);
+  assert.equal(toEenk.currentPartition.label, 'app0');
+  assert.equal(toEenk.targetPartition.label, 'app1');
+  assert.equal(toEenk.targetSlot.shortName, 'eenk');
+  assert.equal(toEenk.newSeq, 2);
+  assert.equal(toEenk.otaSectorAddr, 0xf000);
+
+  // Round-trip written sector through parseOtaData
+  const otaAfter = buildOtaDataBin({ seq: 1 }, null);
+  otaAfter.set(H.buildOtaDataSector(toEenk.newSeq), toEenk.otaSectorIdx * H.OTADATA_SECTOR_SIZE);
+  assert.equal(H.parseOtaData(otaAfter).activeOtaIdx, 1);
+
+  // eenk active in app1 -> swaps back to CrossPoint in app0
+  const toCp = H.planOtaSwap({
+    partTable: pt,
+    otaState: { activeSlotIdx: 1, activeSeq: 2, activeOtaIdx: 1 },
+    slot0: cpSlot,
+    slot1: eenkSlot,
+  });
+  assert.equal(toCp.ok, true);
+  assert.equal(toCp.currentPartition.label, 'app1');
+  assert.equal(toCp.targetPartition.label, 'app0');
+  assert.equal(toCp.targetSlot.shortName, 'CrossPoint');
+  assert.equal(toCp.newSeq, 3);
+  assert.equal(toCp.otaSectorAddr, 0xe000);
+
+  // Blank otadata (defaults to app0) -> swaps to app1 with seq=2 in sector 0
+  const fromBlank = H.planOtaSwap({
+    partTable: pt,
+    otaState: { activeSlotIdx: -1, activeSeq: 0, activeOtaIdx: 0 },
+    slot0: cpSlot,
+    slot1: eenkSlot,
+  });
+  assert.equal(fromBlank.ok, true);
+  assert.equal(fromBlank.targetOtaIdx, 1);
+  assert.equal(fromBlank.newSeq, 2);
+  assert.equal(fromBlank.otaSectorAddr, 0xe000);
+
+  // Empty inactive slot rejected safely
+  const emptyTarget = H.planOtaSwap({
+    partTable: pt,
+    otaState: { activeSlotIdx: 0, activeSeq: 1, activeOtaIdx: 0 },
+    slot0: eenkSlot,
+    slot1: emptySlot,
+  });
+  assert.equal(emptyTarget.ok, false);
+
+  // Legacy layout rejected safely
+  const legacySwap = H.planOtaSwap({
+    partTable: legacy,
+    otaState: { activeSlotIdx: -1, activeSeq: 0, activeOtaIdx: 0 },
+    slot0: eenkSlot,
+    slot1: cpSlot,
+  });
+  assert.equal(legacySwap.ok, false);
+});
+
 test('flasher HTML/JS/CSS wiring: valid syntax, all IDs exist, progress activity & scan feedback wired', () => {
   const html = fs.readFileSync(path.join(REPO_ROOT, 'tools/flasher/index.html'), 'utf8');
   const js = fs.readFileSync(path.join(REPO_ROOT, 'tools/flasher/flasher.js'), 'utf8');
@@ -373,16 +447,23 @@ test('flasher HTML/JS/CSS wiring: valid syntax, all IDs exist, progress activity
     );
   }
 
+  // Verify Intro step (no mandatory disclaimer checkbox) and exactly 4 mode cards
+  assert.ok(!html.includes('id="unlock-confirm"'), 'Step 1 must not require a disclaimer checkbox');
+  const modeCards = [...html.matchAll(/data-mode="[^"]+"/g)];
+  assert.equal(modeCards.length, 4, 'Step 3 must have exactly 4 mode options');
+  assert.ok(html.includes('data-mode="switch"'), 'Step 3 must include switch/restore mode');
+
   // Verify clean neubrutalist progress bar (no stripes, no spinner)
   assert.ok(css.includes('.progress-bar-fill.indeterminate'), 'CSS must define .progress-bar-fill.indeterminate');
   assert.ok(!css.includes('flasher-stripes'), 'CSS must not use striped progress bar animation');
   assert.ok(!css.includes('progress-spinner'), 'CSS must not define a progress spinner');
   assert.ok(!html.includes('Erases CrossPoint and settings.'), 'Factory mode card must not include removed warning line');
 
-  // Verify scan progress forwarding, user wait messaging, back-button reset, and release-specific manifests
+  // Verify scan progress forwarding, user wait messaging, back-button reset, swap mode, and release-specific manifests
   assert.ok(js.includes('loader.readFlash('), 'readFlashWithRetry must call loader.readFlash');
   assert.ok(js.includes('clearInterval(scanTicker)'), 'scan ticker interval must be cleaned up in finally');
   assert.ok(js.includes('resetProgressUI()'), 'step4Back must clear progress and console state');
+  assert.ok(js.includes('H.planOtaSwap('), 'flashSwapPartition must use H.planOtaSwap');
   assert.ok(js.includes('/firmware/index.json'), 'loadReleases must read staged firmware/index.json');
   assert.ok(js.includes('/firmware/${enc}/manifest.json'), 'loadManifest must load release-specific manifest');
   assert.ok(js.includes('Manifest version mismatch'), 'loadManifest must reject mismatched release tags');
