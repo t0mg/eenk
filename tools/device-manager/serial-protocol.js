@@ -71,7 +71,10 @@ class EenkSerialProtocol {
             this._clearBuffer();
 
             this.port = existingPort || await navigator.serial.requestPort({
-                filters: [{ usbVendorId: 12346, usbProductId: 4097 }],
+                filters: [
+                    { usbVendorId: 0x303a, usbProductId: 0x1001 }, // Espressif native USB JTAG/Serial
+                    { usbVendorId: 0x1a86, usbProductId: 0x55d3 }, // WCH CH343 USB-UART bridge (Seeed Sticky)
+                ],
             });
 
             // Web Serial defaults bufferSize to 255 bytes; request 16 KB to

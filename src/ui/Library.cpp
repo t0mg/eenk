@@ -669,9 +669,17 @@ void Library::renderEmpty() {
 
 #if defined(PLATFORM_ESP32) || defined(PLATFORM_NATIVE) ||                     \
     defined(PIO_UNIT_TESTING)
-  static const char *kLine1 = "No content found.";
-  static const char *kLine2 = "Copy .bin or .epub files to";
-  static const char *kLine3 = "stories/ or books/ on the SD card.";
+  const char *line1 = "No content found.";
+  const char *line2 = "Copy .bin or .epub files to";
+  const char *line3 = "stories/ or books/ on the SD card.";
+
+#ifdef PLATFORM_ESP32
+  if (!StorageType::isMounted()) {
+    line1 = "SD card not mounted.";
+    line2 = "Check card is inserted and";
+    line3 = "formatted as FAT32 (not exFAT).";
+  }
+#endif
 
   int lineH = r->getLineHeight(FONT_NORMAL);
   int totalH = lineH * 3 + 8;
@@ -680,9 +688,9 @@ void Library::renderEmpty() {
       _display.getHeight() - HeaderWidget::HEIGHT - FooterWidget::HEIGHT;
   int startY = HeaderWidget::HEIGHT + (contentH - totalH) / 2;
 
-  r->drawCenteredText(FONT_BOLD, startY, kLine1, true);
-  r->drawCenteredText(FONT_NORMAL, startY + lineH + 4, kLine2, true);
-  r->drawCenteredText(FONT_NORMAL, startY + lineH * 2 + 8, kLine3, true);
+  r->drawCenteredText(FONT_BOLD, startY, line1, true);
+  r->drawCenteredText(FONT_NORMAL, startY + lineH + 4, line2, true);
+  r->drawCenteredText(FONT_NORMAL, startY + lineH * 2 + 8, line3, true);
 #endif
 }
 

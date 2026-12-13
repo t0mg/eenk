@@ -4,6 +4,7 @@
 #include <Arduino.h>
 #include <BoardConfig.h>
 #include <SPI.h>
+#include <driver/gpio.h>
 #include <cstdlib>
 #if defined(BOARD_HAS_PSRAM)
 #include <esp_heap_caps.h>
@@ -15,6 +16,10 @@ EspSdStorage::EspSdStorage() {}
 
 EspSdStorage::~EspSdStorage() {}
 
+bool EspSdStorage::isMounted() { return s_sdMounted; }
+
+void EspSdStorage::resetMountState() { s_sdMounted = false; }
+
 bool EspSdStorage::begin() {
   if (_initialized || s_sdMounted) {
     _initialized = true;
@@ -22,6 +27,7 @@ bool EspSdStorage::begin() {
   }
 
   const auto &sd = BoardConfig::ACTIVE.sd;
+  const auto &d = BoardConfig::ACTIVE.display;
   if (sd.cs < 0) {
     Serial.println("[SD] No SPI SD CS pin configured in BoardConfig.");
     return false;
@@ -30,29 +36,78 @@ bool EspSdStorage::begin() {
   // Ensure SD power rail is enabled (respecting polarity) and CS is deselected.
   BoardConfig::releaseSdRail();
   if (sd.powerEnable >= 0) {
-    delay(20);
+    delay(50);
   }
 
-  const uint32_t spiHz = sd.spiHz > 0 ? sd.spiHz : 40000000U;
-
-  // On shared-bus boards (e.g. X4, Sticky), SPI is already initialized by
-  // EspEinkDisplay with MISO attached; do NOT re-call SPI.begin() here.
-  // On separate-bus boards, initialize the dedicated SPI pins first.
-  if (sd.separateSpi && sd.sclk >= 0 && sd.miso >= 0 && sd.mosi >= 0) {
-    SPI.begin(sd.sclk, sd.miso, sd.mosi, sd.cs);
+  // On shared-bus boards, ensure display CS is deselected before probing SD.
+  if (!sd.separateSpi && d.cs >= 0) {
+    pinMode(d.cs, OUTPUT);
+    digitalWrite(d.cs, HIGH);
   }
 
-  if (!SD.begin(sd.cs, SPI, spiHz, "/sd", 8)) {
-    Serial.printf("[SD] SD card init failed (CS=%d, freq=%lu Hz)\n",
-                  sd.cs, (unsigned long)spiHz);
-    return false;
+  const int8_t sclk = sd.sclk >= 0 ? sd.sclk : d.sclk;
+  const int8_t mosi = sd.mosi >= 0 ? sd.mosi : d.mosi;
+  const int8_t miso = sd.miso;
+
+  // On separate-bus boards (or if shared bus wasn't started yet), initialize SPI.
+  if (sclk >= 0 && miso >= 0 && mosi >= 0) {
+    if (sd.separateSpi || !SPI.bus()) {
+      SPI.begin(sclk, miso, mosi, sd.cs);
+    } else if (!spiAttachMISO(SPI.bus(), miso)) {
+      Serial.printf("[SD] Warning: failed to attach MISO (GPIO%d) to live SPI bus\n",
+                    miso);
+    }
   }
 
-  Serial.printf("[SD] SD card detected (CS=%d, freq=%lu Hz)\n",
-                sd.cs, (unsigned long)spiHz);
-  _initialized = true;
-  s_sdMounted = true;
-  return true;
+  // Step down SPI clock speeds on failure: shared EPD+SD buses (e.g. Sticky,
+  // M5Paper) can fail sector reads at 25-40 MHz even when 400 kHz CMD0 passes.
+  const uint32_t initialHz = sd.spiHz > 0 ? sd.spiHz : 20000000U;
+  uint32_t freqs[3] = {initialHz, 0, 0};
+  int numFreqs = 1;
+  if (initialHz > 10000000U) {
+    freqs[numFreqs++] = 10000000U;
+  }
+  if (freqs[numFreqs - 1] > 4000000U) {
+    freqs[numFreqs++] = 4000000U;
+  }
+
+  for (int i = 0; i < numFreqs; ++i) {
+    const uint32_t spiHz = freqs[i];
+
+    // Before the final low-speed retry on a power-gated SD slot, power-cycle
+    // the card rail in case the card latched in a bad state across reboot.
+    if (i == numFreqs - 1 && i > 0 && sd.powerEnable >= 0) {
+      const auto pwrGpio = static_cast<gpio_num_t>(sd.powerEnable);
+      gpio_hold_dis(pwrGpio);
+      pinMode(sd.powerEnable, OUTPUT);
+      digitalWrite(sd.cs, HIGH);
+      digitalWrite(sd.powerEnable, sd.powerActiveHigh ? LOW : HIGH);
+      delay(50);
+      digitalWrite(sd.powerEnable, sd.powerActiveHigh ? HIGH : LOW);
+      delay(100);
+    }
+
+    if (SD.begin(sd.cs, SPI, spiHz, "/sd", 8)) {
+      const uint8_t cardType = SD.cardType();
+      const uint64_t cardMb = SD.cardSize() / (1024ULL * 1024ULL);
+      Serial.printf(
+          "[SD] Mounted OK (CS=%d SCLK=%d MISO=%d MOSI=%d PWR=%d freq=%lu Hz type=%u size=%llu MB)\n",
+          sd.cs, sclk, miso, mosi, sd.powerEnable, (unsigned long)spiHz,
+          (unsigned)cardType, (unsigned long long)cardMb);
+      _initialized = true;
+      s_sdMounted = true;
+      return true;
+    }
+
+    Serial.printf(
+        "[SD] Mount attempt %d/%d failed (CS=%d SCLK=%d MISO=%d MOSI=%d PWR=%d freq=%lu Hz)\n",
+        i + 1, numFreqs, sd.cs, sclk, miso, mosi, sd.powerEnable,
+        (unsigned long)spiHz);
+    SD.end();
+  }
+
+  Serial.println("[SD] All SD mount attempts failed (note: card must be FAT32, not exFAT).");
+  return false;
 }
 
 const unsigned char *EspSdStorage::readFileBinary(const char *path, std::size_t *outSize) {

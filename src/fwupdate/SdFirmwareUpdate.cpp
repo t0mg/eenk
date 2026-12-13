@@ -442,7 +442,11 @@ void SdFirmwareUpdate::run(IDisplay& display, IInput& input, bool recoveryMode) 
     std::vector<std::string> paths;
     scanForFirmware(paths);
     if (paths.empty() && !hasOtherSlot) {
-      ui.showMessage(title, "No .bin files found.\n\nPlace a firmware .bin anywhere on the SD card.");
+      if (!StorageType::isMounted()) {
+        ui.showMessage(title, "SD card not mounted.\n\nCheck card is inserted and\nformatted as FAT32 (not exFAT).");
+      } else {
+        ui.showMessage(title, "No .bin files found.\n\nPlace a firmware .bin anywhere on the SD card.");
+      }
       waitForDismiss(sleepInput, display);
       if (!recoveryMode) {
         restoreSleep();
@@ -451,6 +455,7 @@ void SdFirmwareUpdate::run(IDisplay& display, IInput& input, bool recoveryMode) 
       // The card may have been inserted or swapped after boot; unmount and
       // re-mount cleanly before rescanning.
       SD_FS.end();
+      StorageType::resetMountState();
       StorageType remount;
       remount.begin();
       continue;

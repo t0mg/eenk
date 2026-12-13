@@ -16,6 +16,10 @@ EspSdmmcStorage::EspSdmmcStorage() {}
 
 EspSdmmcStorage::~EspSdmmcStorage() {}
 
+bool EspSdmmcStorage::isMounted() { return s_sdmmcMounted; }
+
+void EspSdmmcStorage::resetMountState() { s_sdmmcMounted = false; }
+
 bool EspSdmmcStorage::begin() {
   if (_initialized || s_sdmmcMounted) {
     _initialized = true;

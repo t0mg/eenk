@@ -276,7 +276,10 @@ connectBtn.addEventListener('click', async () => {
   }
   try {
     state.port = await navigator.serial.requestPort({
-      filters: [{ usbVendorId: 12346, usbProductId: 4097 }],
+      filters: [
+        { usbVendorId: 0x303a, usbProductId: 0x1001 }, // Espressif native USB JTAG/Serial
+        { usbVendorId: 0x1a86, usbProductId: 0x55d3 }, // WCH CH343 USB-UART bridge (Seeed Sticky)
+      ],
     });
     state.transport = new Transport(state.port, false);
     portBadge.textContent = `Connected`;

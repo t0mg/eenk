@@ -172,8 +172,8 @@ void setup() {
   // committing to boot (guards against accidental pocket wakes).
   HalInit::verifyWakeupLongPress();
 
-  // Increase USB CDC buffers before Serial.begin() so serial file transfers
-  // (1024-2048 B chunks) never overflow the default 256-byte HWCDC RX queue.
+  // Increase serial RX/TX buffers before Serial.begin() so serial file transfers
+  // (1024-2048 B chunks) never overflow the default 256-byte RX queue.
 #if defined(ARDUINO_USB_MODE) && ARDUINO_USB_MODE &&                           \
     defined(ARDUINO_USB_CDC_ON_BOOT) && ARDUINO_USB_CDC_ON_BOOT
 #if defined(BOARD_HAS_PSRAM)
@@ -183,6 +183,8 @@ void setup() {
   Serial.setRxBufferSize(2048);
   Serial.setTxBufferSize(512);
 #endif
+#else
+  Serial.setRxBufferSize(4096);
 #endif
   Serial.begin(115200);
 #if defined(ARDUINO_USB_CDC_ON_BOOT) && ARDUINO_USB_CDC_ON_BOOT
@@ -191,7 +193,7 @@ void setup() {
     delay(10);
   }
 #else
-  delay(1000);
+  delay(100);
 #endif
   Serial.print("\x1B[2J\x1B[H");
   Serial.println("=== eenk Interactive Fiction Runtime ===");

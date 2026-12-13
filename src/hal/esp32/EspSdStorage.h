@@ -12,6 +12,8 @@ public:
   // Initialize the SPI SD card using pins/settings from BoardConfig::ACTIVE.sd.
   // Must be called AFTER the display has initialized the shared SPI bus (if shared).
   bool begin();
+  static bool isMounted();
+  static void resetMountState();
 
   const unsigned char *readFileBinary(const char *path, std::size_t *outSize) override;
   void freeBuffer(const unsigned char *buf) override;

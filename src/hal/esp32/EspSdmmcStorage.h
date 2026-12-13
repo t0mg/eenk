@@ -12,6 +12,8 @@ public:
   ~EspSdmmcStorage() override;
 
   bool begin();
+  static bool isMounted();
+  static void resetMountState();
 
   const unsigned char *readFileBinary(const char *path, std::size_t *outSize) override;
   void freeBuffer(const unsigned char *buf) override;

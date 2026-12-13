@@ -21,6 +21,21 @@ EspEinkDisplay::EspEinkDisplay()
   // before the panel drives SCLK/MOSI.
   BoardConfig::releaseSdRail();
 
+  // On boards where SPI SD shares the display SPI bus (e.g. X4, Sticky),
+  // pre-initialize the SPI bus with SD MISO attached BEFORE _eink.begin() so
+  // SPIClass tracks MISO cleanly from the start (EpdBus::begin() calls
+  // SPI.begin() without MISO, which becomes a clean no-op once the bus is live).
+  const auto &d = BoardConfig::ACTIVE.display;
+  const auto &sd = BoardConfig::ACTIVE.sd;
+  if (BoardConfig::ACTIVE.sdmmc.busWidth == 0 && !sd.separateSpi &&
+      sd.miso >= 0 && d.sclk >= 0 && d.mosi >= 0) {
+    if (d.cs >= 0) {
+      pinMode(d.cs, OUTPUT);
+      digitalWrite(d.cs, HIGH);
+    }
+    SPI.begin(d.sclk, sd.miso, d.mosi, d.cs);
+  }
+
 #if FREEINK_DEVICE_X3
   if (BoardConfig::ACTIVE.board == BoardConfig::Board::XteinkX3 ||
       BoardConfig::ACTIVE.board == BoardConfig::Board::XteinkX3Uc8279) {
@@ -39,13 +54,8 @@ EspEinkDisplay::EspEinkDisplay()
 
   _eink.begin();
 
-  // On boards where SPI SD shares the display SPI bus, ensure MISO is attached
-  // to the SPI controller so SD.begin() can read without reinitializing the bus.
-  // The panel driver has usually started the bus already (SSD1677 passes no
-  // MISO), and SPIClass::begin() is a no-op once the bus is running, so attach
-  // the pin to the live bus directly.
-  const auto &d = BoardConfig::ACTIVE.display;
-  const auto &sd = BoardConfig::ACTIVE.sd;
+  // Safety net: if a panel driver restarted or lazily initialized the shared
+  // SPI bus without MISO, attach MISO directly to the live bus.
   if (BoardConfig::ACTIVE.sdmmc.busWidth == 0 && !sd.separateSpi &&
       sd.miso >= 0) {
     if (SPI.bus()) {
