@@ -10,6 +10,7 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
+const vm = require('node:vm');
 
 const REPO_ROOT = path.resolve(__dirname, '..');
 const H = require(path.join(REPO_ROOT, 'tools/flasher/ota-helpers.js'));
@@ -350,9 +351,13 @@ test('planOtaInstall: eenk-only device skips confirmation and oversized binary i
   assert.equal(tooBig.needsCleanInstall, true);
 });
 
-test('flasher HTML/JS wiring: all referenced element IDs exist and ota-helpers loads first', () => {
+test('flasher HTML/JS/CSS wiring: valid syntax, all IDs exist, progress activity & scan feedback wired', () => {
   const html = fs.readFileSync(path.join(REPO_ROOT, 'tools/flasher/index.html'), 'utf8');
   const js = fs.readFileSync(path.join(REPO_ROOT, 'tools/flasher/flasher.js'), 'utf8');
+  const css = fs.readFileSync(path.join(REPO_ROOT, 'tools/flasher/flasher.css'), 'utf8');
+
+  // Verify flasher.js has valid JS syntax
+  assert.doesNotThrow(() => new vm.Script(js, { filename: 'tools/flasher/flasher.js' }));
 
   const helpersPos = html.indexOf('src="ota-helpers.js"');
   const flasherPos = html.indexOf('src="flasher.js"');
@@ -367,4 +372,14 @@ test('flasher HTML/JS wiring: all referenced element IDs exist and ota-helpers l
       `tools/flasher/index.html is missing id="${id}" referenced by flasher.js`
     );
   }
+
+  // Verify animated progress & spinner states exist in CSS
+  assert.ok(css.includes('.progress-spinner.active'), 'CSS must define .progress-spinner.active');
+  assert.ok(css.includes('.progress-bar-fill.active'), 'CSS must define .progress-bar-fill.active');
+  assert.ok(css.includes('.progress-bar-fill.indeterminate'), 'CSS must define .progress-bar-fill.indeterminate');
+
+  // Verify scan progress forwarding & user wait messaging
+  assert.ok(js.includes('loader.readFlash('), 'readFlashWithRetry must call loader.readFlash');
+  assert.ok(js.includes('clearInterval(scanTicker)'), 'scan ticker interval must be cleaned up in finally');
+  assert.ok(js.includes('{ busy: false }'), 'progress activity must pause while waiting for slot confirmation');
 });

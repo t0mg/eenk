@@ -496,8 +496,45 @@ select#version-select {
 }
 
 .progress-label {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
   font-size: 0.85rem;
   font-weight: 600;
+}
+
+.progress-status {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.5rem;
+  min-width: 0;
+}
+
+.progress-pct {
+  flex-shrink: 0;
+  font-variant-numeric: tabular-nums;
+}
+
+.progress-spinner {
+  display: none;
+  width: 13px;
+  height: 13px;
+  border: 2px solid var(--color-border);
+  border-top-color: var(--color-accent);
+  border-radius: 50%;
+  flex-shrink: 0;
+  animation: flasher-spin 0.8s linear infinite;
+}
+
+.progress-spinner.active {
+  display: inline-block;
+}
+
+@keyframes flasher-spin {
+  to {
+    transform: rotate(360deg);
+  }
 }
 
 .progress-bar-wrap {
@@ -512,11 +549,68 @@ select#version-select {
   height: 100%;
   background: var(--color-accent);
   width: 0%;
-  transition: width 0.3s;
+  transition: width 0.25s ease-out;
+}
+
+.progress-bar-fill.active {
+  background-image: linear-gradient(
+    -45deg,
+    rgba(255, 255, 255, 0.22) 25%,
+    transparent 25%,
+    transparent 50%,
+    rgba(255, 255, 255, 0.22) 50%,
+    rgba(255, 255, 255, 0.22) 75%,
+    transparent 75%,
+    transparent
+  );
+  background-size: 24px 24px;
+  animation: flasher-stripes 0.7s linear infinite;
+}
+
+.progress-bar-fill.indeterminate {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 35% !important;
+  transition: none;
+  animation: flasher-indeterminate 1.4s ease-in-out infinite;
 }
 
 .progress-bar-fill.complete {
   background: #2D9048;
+  background-image: none;
+  animation: none;
+}
+
+@keyframes flasher-stripes {
+  from {
+    background-position: 0 0;
+  }
+  to {
+    background-position: 24px 0;
+  }
+}
+
+@keyframes flasher-indeterminate {
+  0% {
+    transform: translateX(-100%);
+  }
+  100% {
+    transform: translateX(300%);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .progress-spinner.active,
+  .progress-bar-fill.active {
+    animation: none;
+  }
+
+  .progress-bar-fill.indeterminate {
+    animation: none;
+    width: 100% !important;
+    opacity: 0.45;
+  }
 }
 
 .flash-log {

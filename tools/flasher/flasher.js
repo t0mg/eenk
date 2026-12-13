@@ -107,7 +107,9 @@ const portBadge = $id('port-badge');
 const flashBtn = $id('flash-btn');
 const step4Back = $id('step4-back');
 const progressSection = $id('progress-section');
+const progressBarWrap = $id('progress-bar-wrap');
 const progressBar = $id('progress-bar');
+const progressSpinner = $id('progress-spinner');
 const progressLabel = $id('progress-label-text');
 const progressPct = $id('progress-pct');
 const flashLog = $id('flash-log');
@@ -331,8 +333,10 @@ flashBtn.addEventListener('click', startFlash);
 flashAgainBtn.addEventListener('click', () => {
   flashDone.style.display = 'none';
   progressSection.style.display = 'none';
+  clearProgressActivity();
   progressBar.style.width = '0%';
   progressBar.classList.remove('complete');
+  progressPct.textContent = '';
   flashLog.textContent = '';
   flashBtn.disabled = false;
 });
@@ -368,6 +372,7 @@ async function startFlash() {
   if (slotConfirmBox) slotConfirmBox.style.display = 'none';
   progressSection.style.display = '';
   flashLog.textContent = '';
+  setIndeterminateProgress('Connecting to device…');
 
   try {
     // Detect chip
@@ -387,7 +392,10 @@ async function startFlash() {
     }
 
     if (cancelled) {
+      clearProgressActivity();
       progressBar.style.width = '0%';
+      progressBar.setAttribute('aria-valuenow', 0);
+      if (progressBarWrap) progressBarWrap.setAttribute('aria-valuenow', 0);
       progressLabel.textContent = 'Cancelled';
       progressPct.textContent = '';
       flashBtn.disabled = false;
@@ -399,7 +407,10 @@ async function startFlash() {
       return;
     }
 
+    clearProgressActivity();
     progressBar.style.width = '100%';
+    progressBar.setAttribute('aria-valuenow', 100);
+    if (progressBarWrap) progressBarWrap.setAttribute('aria-valuenow', 100);
     progressBar.classList.add('complete');
     progressLabel.textContent = 'Done!';
     progressPct.textContent = '100%';
@@ -429,6 +440,8 @@ async function startFlash() {
     disconnectBtn.style.display = 'none';
 
   } catch (err) {
+    clearProgressActivity();
+    progressLabel.textContent = `${state.mode === 'backup' ? 'Backup' : 'Flash'} failed`;
     const metricRelease = (state.mode === 'crosspoint' || state.mode === 'backup') ? '' : (state.releaseTag || '');
     emitMetric('flash_error', state.target || '', state.mode || '', metricRelease);
     log(`${mi('error')} ${state.mode === 'backup' ? 'Backup' : 'Flash'} failed: ${err.message}`, 'error');
@@ -442,11 +455,15 @@ async function startFlash() {
   }
 }
 
-async function readFlashWithRetry(loader, offset, size) {
+async function readFlashWithRetry(loader, offset, size, onProgress = null) {
   let attempts = 0;
   while (attempts < 3) {
     try {
-      return await loader.readFlash(offset, size);
+      return await loader.readFlash(
+        offset,
+        size,
+        onProgress ? (_pkt, bytesRead, total) => onProgress(bytesRead, total) : null
+      );
     } catch (err) {
       attempts++;
       if (attempts >= 3) throw err;
@@ -462,6 +479,7 @@ function normalizeChipName(name) {
 
 async function loadManifest() {
   if (!state.manifest) {
+    setIndeterminateProgress('Fetching firmware manifest…');
     log(`${mi('download')} Fetching manifest…`, 'info');
     let res = await fetch('../manifest.json').catch(() => null);
     if (!res || !res.ok) {
@@ -491,7 +509,7 @@ function verifyChipMatchesEntry(loader, entry) {
   }
 }
 
-async function scanSlotKnownName(loader, partition, slotInfo, H) {
+async function scanSlotKnownName(loader, partition, slotInfo, H, onProgress = null) {
   if (!slotInfo.needsSignatureScan) return slotInfo;
   const scanLen = Math.min(H.KNOWN_FW_SCAN_SIZE, partition.size);
   const chunkSize = 64 * 1024;
@@ -500,9 +518,16 @@ async function scanSlotKnownName(loader, partition, slotInfo, H) {
   try {
     while (offset < scanLen) {
       const len = Math.min(chunkSize, scanLen - offset);
-      const chunk = await readFlashWithRetry(loader, partition.offset + offset, len);
+      const baseOffset = offset;
+      const chunk = await readFlashWithRetry(
+        loader,
+        partition.offset + offset,
+        len,
+        onProgress ? (chunkRead) => onProgress(Math.min(scanLen, baseOffset + chunkRead), scanLen) : null
+      );
       buf.set(chunk, offset);
       offset += len;
+      if (onProgress) onProgress(offset, scanLen);
     }
     const detected = H.detectKnownFirmwareName(buf);
     return detected ? H.applyKnownFirmwareName(slotInfo, detected) : slotInfo;
@@ -574,8 +599,8 @@ async function flashOtaInstall(loader, entry) {
   }
 
   // 1. Inspect device partition table, otadata, and both OTA slot headers.
-  setProgress(5, 'Inspecting device partitions…');
-  log(`${mi('search')} Reading partition table and OTA slots…`, 'info');
+  setProgress(2, 'Reading partition table…', { busy: true });
+  log(`${mi('search')} Reading partition table and OTA slots (this can take up to 20 seconds)…`, 'info');
 
   const partBuf = await readFlashWithRetry(loader, H.PARTITION_TABLE_OFFSET, H.PARTITION_TABLE_READ_SIZE);
   const partTable = H.parsePartitionTable(partBuf);
@@ -585,18 +610,93 @@ async function flashOtaInstall(loader, entry) {
     throw new Error(layoutCheck.error);
   }
 
+  setProgress(4, 'Reading boot slot state (otadata)…', { busy: true });
   const otaDataBuf = await readFlashWithRetry(loader, partTable.otaData.offset, 2 * H.OTADATA_SECTOR_SIZE);
   const otaState = H.parseOtaData(otaDataBuf);
 
+  setProgress(5, `Reading ${partTable.ota0.label} & ${partTable.ota1.label} headers…`, { busy: true });
   const slot0Buf = await readFlashWithRetry(loader, partTable.ota0.offset, H.APP_DESC_PROBE_SIZE);
   const slot1Buf = await readFlashWithRetry(loader, partTable.ota1.offset, H.APP_DESC_PROBE_SIZE);
   let slot0 = H.parseAppDesc(slot0Buf);
   let slot1 = H.parseAppDesc(slot1Buf);
 
-  if (slot0.needsSignatureScan || slot1.needsSignatureScan) {
-    setProgress(10, 'Identifying existing firmware…');
-    slot0 = await scanSlotKnownName(loader, partTable.ota0, slot0, H);
-    slot1 = await scanSlotKnownName(loader, partTable.ota1, slot1, H);
+  const scanTargets = [];
+  if (slot0.needsSignatureScan) scanTargets.push({ idx: 0, part: partTable.ota0, info: slot0 });
+  if (slot1.needsSignatureScan) scanTargets.push({ idx: 1, part: partTable.ota1, info: slot1 });
+
+  if (scanTargets.length > 0) {
+    const totalScanBytes = scanTargets.reduce(
+      (sum, t) => sum + Math.min(H.KNOWN_FW_SCAN_SIZE, t.part.size),
+      0
+    );
+    const totalScanKb = Math.round(totalScanBytes / 1024);
+    const slotList = scanTargets.map((t) => t.part.label).join(' & ');
+    const estText = scanTargets.length > 1 ? '~20–30 seconds' : '~15–20 seconds';
+    log(
+      `${mi('search')} Identifying existing firmware in ${slotList} ` +
+      `(${totalScanKb} KB — takes ${estText}, please wait)…`,
+      'info'
+    );
+
+    const scanStartTime = Date.now();
+    let completedScanBytes = 0;
+    let activeSlotLabel = scanTargets[0].part.label;
+    let activeSlotRead = 0;
+    let activeSlotTotal = Math.min(H.KNOWN_FW_SCAN_SIZE, scanTargets[0].part.size);
+    const statusLine = log(
+      `${mi('hourglass_top')} Scanning ${activeSlotLabel}: 0 / ${Math.round(activeSlotTotal / 1024)} KB (0%) — 0s`,
+      'info'
+    );
+
+    const renderScanStatus = () => {
+      const overallRead = Math.min(totalScanBytes, completedScanBytes + activeSlotRead);
+      const overallFrac = totalScanBytes > 0 ? overallRead / totalScanBytes : 1;
+      const barPct = Math.round(6 + overallFrac * 9);
+      const slotPct = activeSlotTotal > 0 ? Math.min(100, Math.round((activeSlotRead / activeSlotTotal) * 100)) : 100;
+      const slotKbRead = Math.round(activeSlotRead / 1024);
+      const slotKbTotal = Math.round(activeSlotTotal / 1024);
+      const elapsed = formatTime(Date.now() - scanStartTime);
+
+      setProgress(
+        barPct,
+        `Identifying firmware in ${activeSlotLabel} (${slotKbRead} / ${slotKbTotal} KB · ${elapsed})…`,
+        { busy: true }
+      );
+      updateLogLine(
+        statusLine,
+        `${mi('hourglass_top')} Scanning ${activeSlotLabel}: ${slotKbRead} / ${slotKbTotal} KB (${slotPct}%) — ${elapsed}`
+      );
+    };
+
+    renderScanStatus();
+    const scanTicker = setInterval(renderScanStatus, 1000);
+    try {
+      for (const t of scanTargets) {
+        activeSlotLabel = t.part.label;
+        activeSlotRead = 0;
+        activeSlotTotal = Math.min(H.KNOWN_FW_SCAN_SIZE, t.part.size);
+        renderScanStatus();
+
+        const scanned = await scanSlotKnownName(loader, t.part, t.info, H, (bytesRead, slotTotal) => {
+          activeSlotRead = bytesRead;
+          activeSlotTotal = slotTotal;
+          renderScanStatus();
+        });
+        if (t.idx === 0) slot0 = scanned;
+        else slot1 = scanned;
+
+        activeSlotRead = activeSlotTotal;
+        renderScanStatus();
+        completedScanBytes += activeSlotTotal;
+      }
+      const totalElapsed = formatTime(Date.now() - scanStartTime);
+      updateLogLine(
+        statusLine,
+        `${mi('check_circle')} Finished scanning ${slotList} (${totalScanKb} KB in ${totalElapsed}).`
+      );
+    } finally {
+      clearInterval(scanTicker);
+    }
   }
 
   const s0Tag = otaState.activeOtaIdx === 0 ? ' [active]' : '';
@@ -622,7 +722,7 @@ async function flashOtaInstall(loader, entry) {
 
   let strategy = 'dualboot';
   if (previewPlan.otherFirmwarePresent) {
-    setProgress(15, `Detected ${previewPlan.detectedOtherShortName}. Choose Dual-Boot or Overwrite below…`);
+    setProgress(15, `Detected ${previewPlan.detectedOtherShortName}. Choose Dual-Boot or Overwrite below…`, { busy: false });
     log(`${mi('help')} ${previewPlan.detectedOtherShortName} detected. Waiting for your confirmation…`, 'info');
     const chosen = await promptSlotStrategy(previewPlan);
     if (!chosen) {
@@ -689,6 +789,7 @@ async function flashOtaInstall(loader, entry) {
   const priorBytes = [0, fileSizes[0]];
 
   log(`${mi('bolt')} Writing firmware and updating boot slot…`, 'info');
+  setProgress(40, `Writing eenk to ${plan.targetPartition.label}…`, { busy: true });
   await loader.writeFlash({
     fileArray,
     flashSize: 'keep',
@@ -742,6 +843,7 @@ async function flashFromManifest(loader) {
   }
 
   log(`${mi('bolt')} Erasing flash and writing factory image…`, 'info');
+  setProgress(40, state.mode === 'factory' ? 'Erasing flash (this may take a moment)…' : 'Writing firmware…', { busy: true });
   await loader.writeFlash({
     fileArray,
     flashSize: 'keep',
@@ -786,6 +888,7 @@ async function flashCrosspoint(loader) {
 }
 
 async function backupFullFlash(loader) {
+  setIndeterminateProgress('Detecting flash size…');
   log(`${mi('download')} Detecting flash size…`, 'info');
   let flashSizeBytes = 16 * 1024 * 1024;
   try {
@@ -899,6 +1002,13 @@ function log(msg, type = 'default') {
   else if (type === 'info') line.className = 'log-info';
   flashLog.appendChild(line);
   flashLog.scrollTop = flashLog.scrollHeight;
+  return line;
+}
+
+function updateLogLine(line, msg) {
+  if (!line) return;
+  line.innerHTML = msg + '\n';
+  flashLog.scrollTop = flashLog.scrollHeight;
 }
 
 function formatTime(ms) {
@@ -908,12 +1018,32 @@ function formatTime(ms) {
   return mins > 0 ? `${mins}m ${secs}s` : `${secs}s`;
 }
 
-function setProgress(pct, label) {
+function setProgress(pct, label, { busy = true } = {}) {
   const clamped = Math.max(0, Math.min(100, pct));
+  progressBar.classList.remove('indeterminate', 'complete');
+  progressBar.classList.toggle('active', busy && clamped < 100);
   progressBar.style.width = `${clamped}%`;
   progressBar.setAttribute('aria-valuenow', clamped);
-  if (label) progressLabel.textContent = label;
+  if (progressBarWrap) progressBarWrap.setAttribute('aria-valuenow', clamped);
+  if (progressSpinner) progressSpinner.classList.toggle('active', busy && clamped < 100);
+  if (label !== undefined) progressLabel.textContent = label;
   progressPct.textContent = `${clamped}%`;
+}
+
+function setIndeterminateProgress(label) {
+  progressBar.classList.remove('complete', 'active');
+  progressBar.classList.add('indeterminate');
+  progressBar.style.width = '';
+  progressBar.removeAttribute('aria-valuenow');
+  if (progressBarWrap) progressBarWrap.removeAttribute('aria-valuenow');
+  if (progressSpinner) progressSpinner.classList.add('active');
+  if (label !== undefined) progressLabel.textContent = label;
+  progressPct.textContent = '';
+}
+
+function clearProgressActivity() {
+  progressBar.classList.remove('active', 'indeterminate');
+  if (progressSpinner) progressSpinner.classList.remove('active');
 }
 
 /* ── Theme sync with eenky ──────────────────────────────────────── */
