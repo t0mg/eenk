@@ -110,7 +110,6 @@ const step4Back = $id('step4-back');
 const progressSection = $id('progress-section');
 const progressBarWrap = $id('progress-bar-wrap');
 const progressBar = $id('progress-bar');
-const progressSpinner = $id('progress-spinner');
 const progressLabel = $id('progress-label-text');
 const progressPct = $id('progress-pct');
 const flashLog = $id('flash-log');
@@ -674,7 +673,7 @@ async function flashOtaInstall(loader, entry, releaseLabel = '') {
   }
 
   // 1. Inspect device partition table, otadata, and both OTA slot headers.
-  setProgress(2, 'Reading partition table…', { busy: true });
+  setProgress(2, 'Reading partition table…');
   log(`${mi('search')} Reading partition table and OTA slots (this can take up to 20 seconds)…`, 'info');
 
   const partBuf = await readFlashWithRetry(loader, H.PARTITION_TABLE_OFFSET, H.PARTITION_TABLE_READ_SIZE);
@@ -685,11 +684,11 @@ async function flashOtaInstall(loader, entry, releaseLabel = '') {
     throw new Error(layoutCheck.error);
   }
 
-  setProgress(4, 'Reading boot slot state (otadata)…', { busy: true });
+  setProgress(4, 'Reading boot slot state (otadata)…');
   const otaDataBuf = await readFlashWithRetry(loader, partTable.otaData.offset, 2 * H.OTADATA_SECTOR_SIZE);
   const otaState = H.parseOtaData(otaDataBuf);
 
-  setProgress(5, `Reading ${partTable.ota0.label} & ${partTable.ota1.label} headers…`, { busy: true });
+  setProgress(5, `Reading ${partTable.ota0.label} & ${partTable.ota1.label} headers…`);
   const slot0Buf = await readFlashWithRetry(loader, partTable.ota0.offset, H.APP_DESC_PROBE_SIZE);
   const slot1Buf = await readFlashWithRetry(loader, partTable.ota1.offset, H.APP_DESC_PROBE_SIZE);
   let slot0 = H.parseAppDesc(slot0Buf);
@@ -734,8 +733,7 @@ async function flashOtaInstall(loader, entry, releaseLabel = '') {
 
       setProgress(
         barPct,
-        `Identifying firmware in ${activeSlotLabel} (${slotKbRead} / ${slotKbTotal} KB · ${elapsed})…`,
-        { busy: true }
+        `Identifying firmware in ${activeSlotLabel} (${slotKbRead} / ${slotKbTotal} KB · ${elapsed})…`
       );
       updateLogLine(
         statusLine,
@@ -797,7 +795,7 @@ async function flashOtaInstall(loader, entry, releaseLabel = '') {
 
   let strategy = 'dualboot';
   if (previewPlan.otherFirmwarePresent) {
-    setProgress(15, `Detected ${previewPlan.detectedOtherShortName}. Choose Dual-Boot or Overwrite below…`, { busy: false });
+    setProgress(15, `Detected ${previewPlan.detectedOtherShortName}. Choose Dual-Boot or Overwrite below…`);
     log(`${mi('help')} ${previewPlan.detectedOtherShortName} detected. Waiting for your confirmation…`, 'info');
     const chosen = await promptSlotStrategy(previewPlan);
     if (!chosen) {
@@ -865,7 +863,7 @@ async function flashOtaInstall(loader, entry, releaseLabel = '') {
   const priorBytes = [0, fileSizes[0]];
 
   log(`${mi('bolt')} Writing firmware and updating boot slot…`, 'info');
-  setProgress(40, `Writing eenk to ${plan.targetPartition.label}…`, { busy: true });
+  setProgress(40, `Writing eenk to ${plan.targetPartition.label}…`);
   await loader.writeFlash({
     fileArray,
     flashSize: 'keep',
@@ -921,7 +919,7 @@ async function flashFromManifest(loader) {
   }
 
   log(`${mi('bolt')} Erasing flash and writing factory image…`, 'info');
-  setProgress(40, state.mode === 'factory' ? 'Erasing flash (this may take a moment)…' : 'Writing firmware…', { busy: true });
+  setProgress(40, state.mode === 'factory' ? 'Erasing flash (this may take a moment)…' : 'Writing firmware…');
   await loader.writeFlash({
     fileArray,
     flashSize: 'keep',
@@ -1096,13 +1094,12 @@ function formatTime(ms) {
   return mins > 0 ? `${mins}m ${secs}s` : `${secs}s`;
 }
 
-function setProgress(pct, label, { busy = true } = {}) {
+function setProgress(pct, label) {
   const clamped = Math.max(0, Math.min(100, pct));
   progressBar.classList.remove('indeterminate', 'complete');
   progressBar.style.width = `${clamped}%`;
   progressBar.setAttribute('aria-valuenow', clamped);
   if (progressBarWrap) progressBarWrap.setAttribute('aria-valuenow', clamped);
-  if (progressSpinner) progressSpinner.classList.toggle('active', busy && clamped < 100);
   if (label !== undefined) progressLabel.textContent = label;
   progressPct.textContent = `${clamped}%`;
 }
@@ -1113,14 +1110,12 @@ function setIndeterminateProgress(label) {
   progressBar.style.width = '';
   progressBar.removeAttribute('aria-valuenow');
   if (progressBarWrap) progressBarWrap.removeAttribute('aria-valuenow');
-  if (progressSpinner) progressSpinner.classList.add('active');
   if (label !== undefined) progressLabel.textContent = label;
   progressPct.textContent = '';
 }
 
 function clearProgressActivity() {
   progressBar.classList.remove('indeterminate');
-  if (progressSpinner) progressSpinner.classList.remove('active');
 }
 
 /* ── Theme sync with eenky ──────────────────────────────────────── */

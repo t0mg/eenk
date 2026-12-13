@@ -504,36 +504,9 @@ select#version-select {
   font-weight: 600;
 }
 
-.progress-status {
-  display: inline-flex;
-  align-items: center;
-  gap: 0.5rem;
-  min-width: 0;
-}
-
 .progress-pct {
   flex-shrink: 0;
   font-variant-numeric: tabular-nums;
-}
-
-.progress-spinner {
-  display: none;
-  width: 10px;
-  height: 10px;
-  background: var(--color-accent);
-  border: 2px solid var(--color-border);
-  flex-shrink: 0;
-  animation: flasher-blink 0.9s steps(2, start) infinite;
-}
-
-.progress-spinner.active {
-  display: inline-block;
-}
-
-@keyframes flasher-blink {
-  to {
-    background: transparent;
-  }
 }
 
 .progress-bar-wrap {
@@ -575,10 +548,6 @@ select#version-select {
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .progress-spinner.active {
-    animation: none;
-  }
-
   .progress-bar-fill.indeterminate {
     animation: none;
     width: 100% !important;
