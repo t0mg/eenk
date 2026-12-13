@@ -12,6 +12,7 @@ on:
       - 'docs/**'
       - 'tools/flasher/**'
       - 'tools/device-manager/**'
+      - 'scripts/stage-pages-firmware.py'
       - 'WritingForEenk.md'
       - '.github/workflows/deploy-docs.yml'
   workflow_dispatch:
@@ -53,15 +54,14 @@ jobs:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: node build.js
 
-      - name: Fetch latest release manifest.json and firmware binaries
+      - name: Stage firmware releases for CORS-free Pages serving
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          mkdir -p docs/dist/firmware
-          BASE="https://github.com/t0mg/eenk/releases/latest/download"
-          curl -fsSL "${BASE}/manifest.json" -o docs/dist/manifest.json || true
-          curl -fsSL "${BASE}/x3x4-firmware-factory.bin" -o docs/dist/firmware/x3x4-firmware-factory.bin || true
-          curl -fsSL "${BASE}/x3x4-firmware.bin" -o docs/dist/firmware/x3x4-firmware.bin || true
-          curl -fsSL "${BASE}/x4pro-firmware-factory.bin" -o docs/dist/firmware/x4pro-firmware-factory.bin || true
-          curl -fsSL "${BASE}/x4pro-firmware.bin" -o docs/dist/firmware/x4pro-firmware.bin || true
+          python3 scripts/stage-pages-firmware.py \
+            --output-dir docs/dist \
+            --max-stable 5 \
+            --max-prereleases 5
 
       - name: Upload Pages artifact
         uses: actions/upload-pages-artifact@v3

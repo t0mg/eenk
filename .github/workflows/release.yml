@@ -176,19 +176,27 @@ jobs:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: node build.js
 
-      - name: Stage firmware binaries for CORS-free Pages serving
-        run: |
-          mkdir -p docs/dist/firmware
-          cp firmware-artifacts/**/*.bin docs/dist/firmware/
-          ls -lh docs/dist/firmware/
-
       - name: Generate manifest.json
         run: |
-          python scripts/generate-manifest.py \
+          mkdir -p release-manifest
+          python3 scripts/generate-manifest.py \
             --release "${{ needs.resolve-tag.outputs.tag }}" \
-            --base-url "https://t0mg.github.io/eenk/firmware" \
+            --base-url "https://t0mg.github.io/eenk/firmware/${{ needs.resolve-tag.outputs.tag }}" \
             --artifacts-dir firmware-artifacts/ \
-            --output docs/dist/manifest.json
+            --output release-manifest/manifest.json
+
+      - name: Stage firmware releases for CORS-free Pages serving
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          python3 scripts/stage-pages-firmware.py \
+            --output-dir docs/dist \
+            --max-stable 5 \
+            --max-prereleases 5 \
+            --current-release "${{ needs.resolve-tag.outputs.tag }}" \
+            --current-prerelease "${{ needs.resolve-tag.outputs.prerelease }}" \
+            --current-artifacts firmware-artifacts \
+            --current-manifest release-manifest/manifest.json
 
       - name: List built site
         run: find docs/dist -type f | sort
@@ -201,7 +209,7 @@ jobs:
           generate_release_notes: true
           files: |
             firmware-artifacts/**/*.bin
-            docs/dist/manifest.json
+            release-manifest/manifest.json
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 

@@ -373,13 +373,18 @@ test('flasher HTML/JS/CSS wiring: valid syntax, all IDs exist, progress activity
     );
   }
 
-  // Verify animated progress & spinner states exist in CSS
+  // Verify neubrutalist progress indicator & indeterminate state (no diagonal stripes)
   assert.ok(css.includes('.progress-spinner.active'), 'CSS must define .progress-spinner.active');
-  assert.ok(css.includes('.progress-bar-fill.active'), 'CSS must define .progress-bar-fill.active');
   assert.ok(css.includes('.progress-bar-fill.indeterminate'), 'CSS must define .progress-bar-fill.indeterminate');
+  assert.ok(!css.includes('flasher-stripes'), 'CSS must not use striped progress bar animation');
+  assert.ok(!html.includes('Erases CrossPoint and settings.'), 'Factory mode card must not include removed warning line');
 
-  // Verify scan progress forwarding & user wait messaging
+  // Verify scan progress forwarding, user wait messaging, back-button reset, and release-specific manifests
   assert.ok(js.includes('loader.readFlash('), 'readFlashWithRetry must call loader.readFlash');
   assert.ok(js.includes('clearInterval(scanTicker)'), 'scan ticker interval must be cleaned up in finally');
   assert.ok(js.includes('{ busy: false }'), 'progress activity must pause while waiting for slot confirmation');
+  assert.ok(js.includes('resetProgressUI()'), 'step4Back must clear progress and console state');
+  assert.ok(js.includes('/firmware/index.json'), 'loadReleases must read staged firmware/index.json');
+  assert.ok(js.includes('/firmware/${enc}/manifest.json'), 'loadManifest must load release-specific manifest');
+  assert.ok(js.includes('Manifest version mismatch'), 'loadManifest must reject mismatched release tags');
 });

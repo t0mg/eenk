@@ -17,6 +17,7 @@
 /* ── Constants ─────────────────────────────────────────────────── */
 const GITHUB_REPO = 't0mg/eenk';
 const RELEASES_API = `https://api.github.com/repos/${GITHUB_REPO}/releases`;
+const PAGES_BASE = 'https://t0mg.github.io/eenk';
 const FLASH_BAUD = 921600;
 
 /** CrossPoint / Xteink stock firmware download pages per target */
@@ -218,19 +219,42 @@ function renderStep4() {
   updateFlashButton();
 }
 
+async function fetchJsonFirstOk(urls) {
+  for (const url of urls) {
+    try {
+      const res = await fetch(url, { cache: 'no-cache' });
+      if (res && res.ok) {
+        return { url, data: await res.json() };
+      }
+    } catch (_) { }
+  }
+  return null;
+}
+
 /* ── Releases API ───────────────────────────────────────────────── */
 async function loadReleases() {
-  if (state.stableReleases.length > 0) {
+  if (state.allReleases.length > 0) {
     populateVersionDropdown();
     return;
   }
   versionSelect.innerHTML = '<option value="">Loading releases…</option>';
   try {
-    const res = await fetch(RELEASES_API);
-    if (!res.ok) throw new Error(`HTTP ${res.status}`);
-    const all = await res.json();
-    state.allReleases = all;
-    state.stableReleases = all.filter(r => !r.prerelease && !r.draft);
+    let all = null;
+    // Prefer the staged Pages index so every listed version has CORS-free binaries.
+    const staged = await fetchJsonFirstOk([
+      '../firmware/index.json',
+      'firmware/index.json',
+      `${PAGES_BASE}/firmware/index.json`,
+    ]);
+    if (staged && Array.isArray(staged.data?.releases) && staged.data.releases.length > 0) {
+      all = staged.data.releases;
+    } else {
+      const res = await fetch(RELEASES_API);
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      all = await res.json();
+    }
+    state.allReleases = all.filter(r => !r.draft);
+    state.stableReleases = state.allReleases.filter(r => !r.prerelease);
     populateVersionDropdown();
   } catch (err) {
     versionError.style.display = '';
@@ -245,14 +269,23 @@ function populateVersionDropdown() {
 
   if (releases.length === 0) {
     versionSelect.innerHTML = '<option value="">No releases found</option>';
+    state.releaseTag = null;
+    state.manifest = null;
+    updateFlashButton();
     return;
   }
 
-  versionSelect.innerHTML = releases.map((r, i) => {
+  const prevTag = state.releaseTag;
+  const selectedTag = releases.some(r => r.tag_name === prevTag) ? prevTag : releases[0].tag_name;
+
+  versionSelect.innerHTML = releases.map((r) => {
     const label = r.prerelease ? `${r.tag_name} (pre-release)` : r.tag_name;
-    return `<option value="${r.tag_name}" ${i === 0 ? 'selected' : ''}>${label}</option>`;
+    return `<option value="${r.tag_name}" ${r.tag_name === selectedTag ? 'selected' : ''}>${label}</option>`;
   }).join('');
 
+  if (state.releaseTag !== versionSelect.value) {
+    state.manifest = null;
+  }
   state.releaseTag = versionSelect.value;
   updateFlashButton();
 }
@@ -267,6 +300,8 @@ showAllBtn.addEventListener('click', () => {
   state.showAllReleases = !state.showAllReleases;
   showAllBtn.setAttribute('aria-pressed', state.showAllReleases.toString());
   showAllBtn.textContent = state.showAllReleases ? 'Stable only' : 'Show all';
+  state.releaseTag = null;
+  state.manifest = null;
   populateVersionDropdown();
 });
 
@@ -326,19 +361,30 @@ function updateFlashButton() {
   flashBtn.disabled = !(hasPort && hasTarget && hasMode && hasVersion);
 }
 
-step4Back.addEventListener('click', () => goToStep(3));
+function resetProgressUI() {
+  flashDone.style.display = 'none';
+  progressSection.style.display = 'none';
+  if (slotConfirmBox) slotConfirmBox.style.display = 'none';
+  clearProgressActivity();
+  progressBar.style.width = '0%';
+  progressBar.setAttribute('aria-valuenow', 0);
+  if (progressBarWrap) progressBarWrap.setAttribute('aria-valuenow', 0);
+  progressBar.classList.remove('complete');
+  progressLabel.textContent = 'Flashing…';
+  progressPct.textContent = '';
+  flashLog.textContent = '';
+}
+
+step4Back.addEventListener('click', () => {
+  resetProgressUI();
+  goToStep(3);
+});
 
 /* ── Flash Sequence ─────────────────────────────────────────────── */
 flashBtn.addEventListener('click', startFlash);
 flashAgainBtn.addEventListener('click', () => {
-  flashDone.style.display = 'none';
-  progressSection.style.display = 'none';
-  clearProgressActivity();
-  progressBar.style.width = '0%';
-  progressBar.classList.remove('complete');
-  progressPct.textContent = '';
-  flashLog.textContent = '';
-  flashBtn.disabled = false;
+  resetProgressUI();
+  updateFlashButton();
 });
 
 async function initLoader() {
@@ -477,22 +523,51 @@ function normalizeChipName(name) {
   return String(name || '').toLowerCase().replace(/[^a-z0-9]/g, '');
 }
 
-async function loadManifest() {
-  if (!state.manifest) {
-    setIndeterminateProgress('Fetching firmware manifest…');
-    log(`${mi('download')} Fetching manifest…`, 'info');
-    let res = await fetch('../manifest.json').catch(() => null);
-    if (!res || !res.ok) {
-      res = await fetch('manifest.json').catch(() => null);
-    }
-    if (!res || !res.ok) {
-      res = await fetch('https://t0mg.github.io/eenk/manifest.json').catch(() => null);
-    }
-    if (!res || !res.ok) {
-      throw new Error('Failed to fetch manifest.json');
-    }
-    state.manifest = await res.json();
+async function loadManifest(releaseTag = state.releaseTag) {
+  const tag = (releaseTag || '').trim();
+  if (state.manifest && (!tag || state.manifest.release === tag)) {
+    return state.manifest;
   }
+
+  setIndeterminateProgress(`Fetching manifest${tag ? ` (${tag})` : ''}…`);
+  log(`${mi('download')} Fetching manifest${tag ? ` for ${tag}` : ''}…`, 'info');
+
+  let found = null;
+  if (tag) {
+    const enc = encodeURIComponent(tag);
+    found = await fetchJsonFirstOk([
+      `../firmware/${enc}/manifest.json`,
+      `firmware/${enc}/manifest.json`,
+      `${PAGES_BASE}/firmware/${enc}/manifest.json`,
+    ]);
+  }
+
+  // Fallback to top-level manifest only if it matches the requested tag (or no tag was requested).
+  if (!found) {
+    const legacy = await fetchJsonFirstOk([
+      '../manifest.json',
+      'manifest.json',
+      `${PAGES_BASE}/manifest.json`,
+    ]);
+    if (legacy && (!tag || legacy.data?.release === tag)) {
+      found = legacy;
+    }
+  }
+
+  if (!found || !found.data) {
+    throw new Error(
+      tag
+        ? `Firmware ${tag} is not staged for web flashing. Select a recent version or download it from GitHub Releases.`
+        : 'Failed to fetch manifest.json'
+    );
+  }
+
+  if (tag && found.data.release && found.data.release !== tag) {
+    throw new Error(`Manifest version mismatch: requested ${tag}, got ${found.data.release}.`);
+  }
+
+  state.manifest = found.data;
+  log(`${mi('check_circle')} Loaded firmware manifest: ${state.manifest.release || tag}`, 'info');
   return state.manifest;
 }
 
@@ -592,7 +667,7 @@ function promptSlotStrategy(previewPlan) {
   });
 }
 
-async function flashOtaInstall(loader, entry) {
+async function flashOtaInstall(loader, entry, releaseLabel = '') {
   const H = window.EenkOtaHelpers;
   if (!H) {
     throw new Error('Internal error: OTA helper module failed to load.');
@@ -735,9 +810,10 @@ async function flashOtaInstall(loader, entry) {
 
   // 3. Download app-only firmware binary.
   const { url } = entry.binaries[0];
-  log(`${mi('download')} Downloading eenk firmware…`, 'info');
+  const verSuffix = releaseLabel ? ` ${releaseLabel}` : '';
+  log(`${mi('download')} Downloading eenk${verSuffix} firmware…`, 'info');
   const buffer = await fetchBinaryAsArrayBuffer(url, (pct) => {
-    setProgress(Math.round(15 + pct * 0.25), `Downloading firmware (${pct}%)…`);
+    setProgress(Math.round(15 + pct * 0.25), `Downloading eenk${verSuffix} (${pct}%)…`);
   });
   const appBytes = new Uint8Array(buffer);
 
@@ -813,7 +889,7 @@ async function flashOtaInstall(loader, entry) {
 }
 
 async function flashFromManifest(loader) {
-  const manifest = await loadManifest();
+  const manifest = await loadManifest(state.releaseTag);
   const manifestMode = (state.mode === 'install') ? 'update' : state.mode;
   const entry = manifest?.targets?.[state.target]?.[manifestMode];
   if (!entry || !entry.binaries?.length) {
@@ -822,8 +898,9 @@ async function flashFromManifest(loader) {
 
   verifyChipMatchesEntry(loader, entry);
 
+  const releaseLabel = manifest.release || state.releaseTag || '';
   if (state.mode === 'install') {
-    return await flashOtaInstall(loader, entry);
+    return await flashOtaInstall(loader, entry, releaseLabel);
   }
 
   const fileArray = [];
@@ -831,7 +908,8 @@ async function flashFromManifest(loader) {
 
   for (let i = 0; i < totalBinaries; i++) {
     const { offset, url } = entry.binaries[i];
-    log(`${mi('download')} Downloading binary ${i + 1}/${totalBinaries}…`, 'info');
+    const verSuffix = releaseLabel ? ` (${releaseLabel})` : '';
+    log(`${mi('download')} Downloading binary ${i + 1}/${totalBinaries}${verSuffix}…`, 'info');
     const buffer = await fetchBinaryAsArrayBuffer(url, (pct) => {
       const overall = ((i / totalBinaries) + (pct / 100 / totalBinaries)) * 40;
       setProgress(Math.round(overall), `Downloading ${i + 1}/${totalBinaries}…`);
@@ -1021,7 +1099,6 @@ function formatTime(ms) {
 function setProgress(pct, label, { busy = true } = {}) {
   const clamped = Math.max(0, Math.min(100, pct));
   progressBar.classList.remove('indeterminate', 'complete');
-  progressBar.classList.toggle('active', busy && clamped < 100);
   progressBar.style.width = `${clamped}%`;
   progressBar.setAttribute('aria-valuenow', clamped);
   if (progressBarWrap) progressBarWrap.setAttribute('aria-valuenow', clamped);
@@ -1031,7 +1108,7 @@ function setProgress(pct, label, { busy = true } = {}) {
 }
 
 function setIndeterminateProgress(label) {
-  progressBar.classList.remove('complete', 'active');
+  progressBar.classList.remove('complete');
   progressBar.classList.add('indeterminate');
   progressBar.style.width = '';
   progressBar.removeAttribute('aria-valuenow');
@@ -1042,7 +1119,7 @@ function setIndeterminateProgress(label) {
 }
 
 function clearProgressActivity() {
-  progressBar.classList.remove('active', 'indeterminate');
+  progressBar.classList.remove('indeterminate');
   if (progressSpinner) progressSpinner.classList.remove('active');
 }
 
