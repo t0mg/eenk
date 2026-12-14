@@ -170,10 +170,92 @@ function assetRoot(outFile) {
   return depth === 0 ? './' : '../'.repeat(depth);
 }
 
-/** Compute the canonical URL for a page. */
+/** Compute the canonical URL for a page (clean directory URL without trailing index.html). */
 function canonicalUrl(outFile) {
-  const clean = outFile === 'index.html' ? '' : outFile;
+  const clean = outFile === 'index.html' ? '' : outFile.replace(/index\.html$/, '');
   return `${site.baseUrl}/${clean}`;
+}
+
+/** Add noindex meta tag to embedded iframe app.html files so search engines index the wrapper pages. */
+function injectNoIndex(htmlPath) {
+  let content = fs.readFileSync(htmlPath, 'utf8');
+  if (!/name=["']robots["']/i.test(content) && /<head[^>]*>/i.test(content)) {
+    content = content.replace(/<head([^>]*)>/i, '<head$1>\n  <meta name="robots" content="noindex" />');
+    fs.writeFileSync(htmlPath, content, 'utf8');
+  }
+}
+
+/** Generate JSON-LD structured data for a page. */
+function renderJsonLd(page, fullTitle, description, pageUrl, ogImageUrl) {
+  let data;
+  if (page.id === 'home') {
+    data = {
+      '@context': 'https://schema.org',
+      '@type': 'SoftwareApplication',
+      name: 'eenk',
+      description,
+      applicationCategory: 'UtilitiesApplication',
+      operatingSystem: 'ESP32, Xteink X3, Xteink X4, Xteink X4 Pro',
+      url: pageUrl,
+      downloadUrl: `${site.githubUrl}/releases/latest`,
+      screenshot: ogImageUrl,
+      license: 'https://opensource.org/licenses/MIT',
+      sameAs: [site.githubUrl, 'https://github.com/t0mg/eenky'],
+      offers: {
+        '@type': 'Offer',
+        price: '0',
+        priceCurrency: 'USD'
+      }
+    };
+  } else {
+    data = {
+      '@context': 'https://schema.org',
+      '@type': 'WebPage',
+      name: fullTitle,
+      description,
+      url: pageUrl,
+      isPartOf: {
+        '@type': 'WebSite',
+        name: 'eenk',
+        url: `${site.baseUrl}/`
+      }
+    };
+    if (page.id === 'eenky') {
+      data.mainEntity = {
+        '@type': 'SoftwareApplication',
+        name: 'eenky IDE',
+        applicationCategory: 'DeveloperApplication',
+        url: pageUrl,
+        sameAs: 'https://github.com/t0mg/eenky',
+        license: 'https://opensource.org/licenses/MIT',
+        offers: {
+          '@type': 'Offer',
+          price: '0',
+          priceCurrency: 'USD'
+        }
+      };
+    }
+  }
+  return JSON.stringify(data, null, 2).replace(/<\//g, '<\\/');
+}
+
+/** Generate sitemap.xml for all navigation pages. */
+function renderSitemap() {
+  const urls = nav.map(page => `  <url>\n    <loc>${canonicalUrl(page.out)}</loc>\n  </url>`).join('\n');
+  return `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n${urls}\n</urlset>\n`;
+}
+
+/** Generate robots.txt pointing to sitemap.xml. */
+function renderRobotsTxt() {
+  return [
+    'User-agent: *',
+    'Allow: /',
+    'Disallow: /flasher/app.html',
+    'Disallow: /device-manager/app.html',
+    '',
+    `Sitemap: ${site.baseUrl}/sitemap.xml`,
+    ''
+  ].join('\n');
 }
 
 /** Build the <nav> items HTML for a given active page id. */
@@ -286,8 +368,10 @@ async function build() {
   if (fs.existsSync(FLASHER_SRC)) {
     copyDir(FLASHER_SRC, path.join(DIST_DIR, 'flasher'));
     const flasherIndex = path.join(DIST_DIR, 'flasher', 'index.html');
+    const flasherApp = path.join(DIST_DIR, 'flasher', 'app.html');
     if (fs.existsSync(flasherIndex)) {
-      fs.renameSync(flasherIndex, path.join(DIST_DIR, 'flasher', 'app.html'));
+      fs.renameSync(flasherIndex, flasherApp);
+      injectNoIndex(flasherApp);
     }
     console.log('  ✓ Copied flasher/');
   } else {
@@ -297,8 +381,10 @@ async function build() {
   if (fs.existsSync(DEVICE_MANAGER_SRC)) {
     copyDir(DEVICE_MANAGER_SRC, path.join(DIST_DIR, 'device-manager'));
     const dmIndex = path.join(DIST_DIR, 'device-manager', 'index.html');
+    const dmApp = path.join(DIST_DIR, 'device-manager', 'app.html');
     if (fs.existsSync(dmIndex)) {
-      fs.renameSync(dmIndex, path.join(DIST_DIR, 'device-manager', 'app.html'));
+      fs.renameSync(dmIndex, dmApp);
+      injectNoIndex(dmApp);
     }
     console.log('  ✓ Copied device-manager/');
   } else {
@@ -362,14 +448,21 @@ async function build() {
     const navItems = resolveNavHrefs(rawNavItems, assetPfx);
 
     // Inject into template
-    const description = site.description;
+    const fullTitle = page.fullTitle || `${page.title} — ${site.title}`;
+    const description = page.description || site.description;
+    const pageUrl = canonicalUrl(outFile);
+    const ogImageUrl = `${site.baseUrl}/assets/images/x4pro.png`;
+    const jsonLd = renderJsonLd(page, fullTitle, description, pageUrl, ogImageUrl);
     const metricsEndpoint = process.env.METRICS_ENDPOINT || site.metricsEndpoint || '';
     let html = templateHtml
       .replaceAll('{{BODY_CLASS}}', bodyClass)
       .replaceAll('{{PAGE_ID}}', page.id)
       .replaceAll('{{PAGE_TITLE}}', page.title)
+      .replaceAll('{{FULL_TITLE}}', fullTitle)
       .replaceAll('{{PAGE_DESCRIPTION}}', description)
-      .replaceAll('{{CANONICAL_URL}}', canonicalUrl(outFile))
+      .replaceAll('{{CANONICAL_URL}}', pageUrl)
+      .replaceAll('{{OG_IMAGE_URL}}', ogImageUrl)
+      .replaceAll('{{JSON_LD}}', jsonLd)
       .replaceAll('{{ASSET_ROOT}}', assetPfx)
       .replaceAll('{{SITE_ROOT}}', assetPfx)
       .replaceAll('{{GITHUB_URL}}', site.githubUrl)
@@ -380,6 +473,11 @@ async function build() {
     fs.writeFileSync(outPath, html, 'utf8');
     console.log(`  ✓ Built ${outFile}`);
   }
+
+  // 4. Write sitemap.xml & robots.txt
+  fs.writeFileSync(path.join(DIST_DIR, 'sitemap.xml'), renderSitemap(), 'utf8');
+  fs.writeFileSync(path.join(DIST_DIR, 'robots.txt'), renderRobotsTxt(), 'utf8');
+  console.log('  ✓ Generated sitemap.xml & robots.txt');
 
   console.log(`\n✅ Site built to dist/ — ${nav.length} pages processed`);
 }

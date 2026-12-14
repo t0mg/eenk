@@ -73,7 +73,7 @@ Write interactive stories with the [**eenky** IDE](eenky/) (or any other text ed
   <div class="device-card">
     <div class="device-label">Xteink X4 Pro</div>
     <div class="device-img">
-      <img src="assets/images/x4pro.png">
+      <img src="assets/images/x4pro.png" alt="Xteink X4 Pro e-ink device">
     </div>
   </div>
 </div>
