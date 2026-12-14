@@ -119,6 +119,7 @@
         const host = window.location.hostname;
         if (!METRICS_ENDPOINT || !host || host === 'localhost' || host === '127.0.0.1') return;
         const body = JSON.stringify({
+          p: 'eenk',
           e: event,
           d1: dim1 || '',
           d2: dim2 || '',
