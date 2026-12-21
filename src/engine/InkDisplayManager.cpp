@@ -1,4 +1,5 @@
 #include "InkDisplayManager.h"
+#include "../i18n/I18n.h"
 #include "InkRichTextParser.h"
 #include "InkStoryManager.h"
 #include "ui/ImageWidget.h"
@@ -515,7 +516,7 @@ void InkDisplayManager::collectChoices(ink::runtime::runner &runner) {
 void InkDisplayManager::setupStoryEndedChoices() {
   clearChoices();
   _numChoices = 1;
-  _choiceText.push_back("The End");
+  _choiceText.push_back(Str::STORY_THE_END);
 
   std::vector<TextBlock> wrapped;
   GfxRenderer *renderer = _display.getRenderer();

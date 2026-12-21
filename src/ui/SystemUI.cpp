@@ -1,4 +1,5 @@
 #include "SystemUI.h"
+#include "../i18n/I18n.h"
 #include "../hal/IInput.h"
 #include "FooterWidget.h"
 #include "HeaderWidget.h"
@@ -80,7 +81,7 @@ void SystemUI::checkBatteryAndShutdown(class BatteryWidget &battery,
   if (battery.getPercentage() <= 2 && !battery.isCharging()) {
 #ifdef PLATFORM_ESP32
     SystemUI ui(display);
-    ui.showSleepCover("Battery Depleted");
+    ui.showSleepCover(Str::BATTERY_DEPLETED);
     // Give e-ink time to finish updating
     delay(500);
     HalInit::prepareForSleep();

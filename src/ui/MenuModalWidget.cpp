@@ -1,4 +1,5 @@
 #include "MenuModalWidget.h"
+#include "../i18n/I18n.h"
 #include "FooterWidget.h"
 #include "HeaderWidget.h"
 #include "NeuStyle.h"
@@ -123,8 +124,7 @@ int MenuModalWidget::show(IDisplay &display, IInput &input,
     if (hasTitle) {
       renderer->fillRect(dlgX, currY, DLG_W, titleBarH, true);
       std::string upperTitle(title);
-      for (auto &c : upperTitle)
-        c = toupper(c);
+      I18n::toUpper(upperTitle);
       int tw = renderer->getTextWidth(fontHeading, upperTitle.c_str());
       int titleTextY = currY + (titleBarH - headingLineH) / 2;
       renderer->drawText(fontHeading, dlgX + (DLG_W - tw) / 2, titleTextY,
@@ -202,10 +202,10 @@ int MenuModalWidget::show(IDisplay &display, IInput &input,
 
     // Render footer
     FooterWidget footer;
-    footer.btnBack = {true, "BACK", "Back", false};
-    footer.btnConfirm = {true, "SELECT", "Select", true}; // Pill
-    footer.btnPrev = {true, "PREV", "Prev", false};
-    footer.btnNext = {true, "NEXT", "Next", false};
+    footer.btnBack = {true, Str::BTN_BACK, Str::BTN_BACK, false};
+    footer.btnConfirm = {true, Str::BTN_SELECT, Str::BTN_SELECT, true}; // Pill
+    footer.btnPrev = {true, Str::BTN_PREV, Str::BTN_PREV, false};
+    footer.btnNext = {true, Str::BTN_NEXT, Str::BTN_NEXT, false};
     footer.render(renderer, dispW, dispH);
 
     display.present();

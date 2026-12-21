@@ -1,4 +1,5 @@
 #include "InkInputHandler.h"
+#include "../i18n/I18n.h"
 #include "GfxRenderer.h"
 #include "InkDisplayManager.h"
 #include "InkEngine.h"
@@ -183,35 +184,35 @@ void InkInputHandler::showStoryMenu(
   std::vector<std::string> menuOptions;
   std::vector<Action> optionActions;
 
-  menuOptions.push_back("Save and exit");
+  menuOptions.push_back(Str::STORY_MENU_SAVE_EXIT);
   optionActions.push_back(EXIT_TO_MENU);
 
   if (saveMgr.hasUnnamedCheckpoint()) {
-    menuOptions.push_back("Rewind to last checkpoint");
+    menuOptions.push_back(Str::STORY_MENU_REWIND_LAST);
     optionActions.push_back(REWIND_CHECKPOINT);
   }
 
   if (saveMgr.hasNamedCheckpoints()) {
-    menuOptions.push_back("Rewind to...");
+    menuOptions.push_back(Str::STORY_MENU_REWIND_TO);
     optionActions.push_back(REWIND_NAMED);
   }
 
-  menuOptions.push_back("Restart story");
+  menuOptions.push_back(Str::STORY_MENU_RESTART);
   optionActions.push_back(RESTART_STORY);
 
 #ifdef PLATFORM_ESP32
   ota_slot::OtaSlotInfo otherSlot;
   if (SdFirmwareUpdate::probeOtherSlot(otherSlot)) {
     std::string switchItem = otherSlot.hasMeaningfulName()
-                                 ? (std::string("Switch to ") + otherSlot.projectName)
-                                 : std::string("Switch firmware");
+                                 ? I18n::format(Str::STORY_MENU_SWITCH_TO_FMT, otherSlot.projectName)
+                                 : std::string(Str::STORY_MENU_SWITCH_FW);
     menuOptions.push_back(switchItem);
     optionActions.push_back(SWITCH_FIRMWARE);
   }
 #endif
 
   int menuW = 0, menuH = 0;
-  int choice = ui.showMenuModal(_input, "Story Menu", menuOptions, 0, "", 0, 0,
+  int choice = ui.showMenuModal(_input, Str::STORY_MENU_TITLE, menuOptions, 0, "", 0, 0,
                                 true, &menuW, &menuH);
   if (choice < 0 || choice >= static_cast<int>(optionActions.size())) {
     engine.requestRedraw();
@@ -242,17 +243,15 @@ void InkInputHandler::showStoryMenu(
       saved = saveMgr.writeSaveFile(engine.getStorage());
     }
     if (!saved) {
-      ui.showMessage("Save Failed", "Could not save progress.\nMemory is too low.");
+      ui.showMessage(Str::SAVE_FAILED_TITLE, Str::SAVE_FAILED_LOW_MEM);
     }
     engine.setShouldSleep(false);
     engine.setState(InkEngine::State::DONE);
     break;
   }
   case REWIND_CHECKPOINT: {
-    if (ui.showConfirmDialog(_input, "Confirm Rewind",
-                             "Are you sure you want to rewind to the last "
-                             "checkpoint?\n\nCurrent "
-                             "progress will be lost.",
+    if (ui.showConfirmDialog(_input, Str::CONFIRM_REWIND_TITLE,
+                             Str::CONFIRM_REWIND_LAST_MSG,
                              "", menuW, menuH, false)) {
       int cpIdx = saveMgr.getUnnamedCheckpointIndex();
       if (cpIdx >= 0 && saveMgr.restoreCheckpoint(cpIdx, story, display, &engine.getStorage())) {
@@ -271,15 +270,14 @@ void InkInputHandler::showStoryMenu(
       submenuItems.push_back(nc.second);
     }
     int subW = 0, subH = 0;
-    int subChoice = ui.showMenuModal(_input, "Rewind to...", submenuItems,
+    int subChoice = ui.showMenuModal(_input, Str::STORY_MENU_REWIND_TO, submenuItems,
                                      static_cast<int>(submenuItems.size()) - 1,
                                      "", menuW, menuH, false, &subW, &subH);
     if (subChoice >= 0 &&
         subChoice < static_cast<int>(namedCheckpoints.size())) {
-      std::string confirmMsg = "Are you sure you want to rewind to \"" +
-                               namedCheckpoints[subChoice].second +
-                               "\"?\n\nProgress after this point will be lost.";
-      if (ui.showConfirmDialog(_input, "Confirm Rewind", confirmMsg.c_str(), "",
+      std::string confirmMsg = I18n::format(
+          Str::CONFIRM_REWIND_TO_FMT, namedCheckpoints[subChoice].second.c_str());
+      if (ui.showConfirmDialog(_input, Str::CONFIRM_REWIND_TITLE, confirmMsg.c_str(), "",
                                subW, subH, false)) {
         size_t actualIdx = namedCheckpoints[subChoice].first;
         submenuItems.clear();
@@ -299,8 +297,7 @@ void InkInputHandler::showStoryMenu(
   }
   case RESTART_STORY: {
     if (ui.showConfirmDialog(
-            _input, "Confirm Restart",
-            "Are you sure you want to restart ?\n\nProgress will be lost.", "",
+            _input, Str::CONFIRM_RESTART_TITLE, Str::CONFIRM_RESTART_MSG, "",
             menuW, menuH, false)) {
       saveMgr.clearAll(engine.getStorage());
       display.clearHistory();
@@ -316,11 +313,9 @@ void InkInputHandler::showStoryMenu(
 #ifdef PLATFORM_ESP32
     std::string prompt =
         otherSlot.hasMeaningfulName()
-            ? (std::string("Save progress and boot ") + otherSlot.projectName +
-               "?\n\nDevice will restart.")
-            : std::string("Save progress and boot the other OTA slot?\n\nDevice "
-                          "will restart.");
-    if (ui.showConfirmDialog(_input, "Switch firmware?", prompt.c_str(), "",
+            ? I18n::format(Str::SWITCH_SAVE_BOOT_FMT, otherSlot.projectName)
+            : std::string(Str::SWITCH_SAVE_BOOT_OTHER);
+    if (ui.showConfirmDialog(_input, Str::FW_SWITCH_ASK_TITLE, prompt.c_str(), "",
                              menuW, menuH, false)) {
       display.clearChoices();
       display.trimOldHistory(kHistoryTargetLines);
@@ -340,15 +335,13 @@ void InkInputHandler::showStoryMenu(
         saved = saveMgr.writeSaveFile(engine.getStorage());
       }
       if (!saved) {
-        ui.showMessage("Save Failed",
-                       "Could not save progress.\nSwitch cancelled.");
+        ui.showMessage(Str::SAVE_FAILED_TITLE, Str::SAVE_FAILED_SWITCH_CANCELLED);
         engine.setShouldSleep(false);
         engine.setState(InkEngine::State::DONE);
         break;
       }
       if (!SdFirmwareUpdate::switchToOtherSlotImmediate(IDisplay)) {
-        ui.showMessage("Switch Failed",
-                       "Other firmware is corrupted or\nOTA switch failed.");
+        ui.showMessage(Str::FW_SWITCH_FAILED_TITLE, Str::SWITCH_FAILED_CORRUPT_OR_OTA);
         engine.setShouldSleep(false);
         engine.setState(InkEngine::State::DONE);
       }

@@ -11,6 +11,11 @@
 //   Status bar:  y=0..39  (HeaderWidget::HEIGHT = 40)
 //   List items:  y=40..  (ROW_H = 60 px each)
 #include "SettingsView.h"
+#include "../i18n/I18n.h"
+#include <Utf8.h>
+
+#include <algorithm>
+#include <string>
 #include "BatteryWidget.h"
 #include "ListItemWidget.h"
 #include "NeuStyle.h"
@@ -55,43 +60,37 @@ static constexpr int LEFT_MARGIN = NeuStyle::MARGIN_X;
 static constexpr int CARD_INSET_X = 24;
 static constexpr int CARD_INSET_Y = 8;
 
-// Helper: uppercase a string in-place
-static void toUpper(char *s) {
-  for (; *s; s++)
-    *s = toupper((unsigned char)*s);
-}
-
 // ─── Helpers ─────────────────────────────────────────────────────────────────
 
 // Map marginPx value (8/16/24/32) to a display string.
 static const char *marginName(uint8_t px) {
   if (px <= 8)
-    return "8 px (Tight)";
+    return Str::VAL_MARGIN_TIGHT;
   if (px <= 16)
-    return "16 px (Normal)";
+    return Str::VAL_MARGIN_NORMAL;
   if (px <= 24)
-    return "24 px (Wide)";
-  return "32 px (Extra Wide)";
+    return Str::VAL_MARGIN_WIDE;
+  return Str::VAL_MARGIN_EXTRA_WIDE;
 }
 
 // Map refreshInterval value (0/5/10/15/20) to a display string.
 static const char *refreshName(uint8_t n) {
   if (n == 0)
-    return "Off";
-  static char buf[24];
-  snprintf(buf, sizeof(buf), "Every %u updates", (unsigned)n);
+    return Str::VAL_OFF;
+  static char buf[48];
+  snprintf(buf, sizeof(buf), Str::VAL_REFRESH_EVERY_FMT, (unsigned)n);
   return buf;
 }
 
 // Map sleepTimeoutSec to a display string.
 static const char *sleepName(uint16_t sec) {
   if (sec == 0)
-    return "Never";
+    return Str::VAL_NEVER;
   if (sec <= 60)
-    return "1 minute";
+    return Str::VAL_SLEEP_1MIN;
   if (sec <= 120)
-    return "2 minutes";
-  return "5 minutes";
+    return Str::VAL_SLEEP_2MIN;
+  return Str::VAL_SLEEP_5MIN;
 }
 
 // ─── Construction / Destruction ──────────────────────────────────────────────
@@ -175,10 +174,10 @@ void SettingsView::run() {
       int dispH = _display.getHeight();
 
       FooterWidget footer;
-      footer.btnBack = {true, "SAVE & EXIT", "Back", false};
-      footer.btnConfirm = {true, "CHANGE", "Confirm", true};
-      footer.btnPrev = {true, "PREV", "Prev", false};
-      footer.btnNext = {true, "NEXT", "Next", false};
+      footer.btnBack = {true, Str::BTN_SAVE_EXIT, Str::BTN_BACK, false};
+      footer.btnConfirm = {true, Str::BTN_CHANGE, Str::BTN_CONFIRM, true};
+      footer.btnPrev = {true, Str::BTN_PREV, Str::BTN_PREV, false};
+      footer.btnNext = {true, Str::BTN_NEXT, Str::BTN_NEXT, false};
 
       ButtonEvent touchEv = footer.getButtonEventAt(touchX, touchY, dispW, dispH);
       if (touchEv == ButtonEvent::BACK) {
@@ -272,7 +271,7 @@ void SettingsView::renderPage() {
   _display.clear();
 
   HeaderWidget header(_display, _battery);
-  header.render("OPTIONS", kFontHeading);
+  header.render(Str::SET_TITLE, kFontHeading);
 
   int y = HeaderWidget::HEIGHT + CARD_INSET_Y;
   if (_visibleCount == 0) {
@@ -284,51 +283,51 @@ void SettingsView::renderPage() {
     bool selected = (_itemIndex == r);
     switch (row) {
     case SettingRow::STORY_FONT: {
-      const char *val = "Default";
+      const char *val = Str::VAL_DEFAULT;
       if (_fontCatalogue.getCount() > 0) {
         val = _fontCatalogue.getEntries()[_currentFontIndex].displayName;
       }
-      drawSettingsRow(y, "Story Font", val, selected);
+      drawSettingsRow(y, Str::SET_STORY_FONT, val, selected);
       break;
     }
     case SettingRow::CHOICE_FONT: {
       const char *val =
           AppSettings::CHOICE_FONT_NAMES[_settings.choiceFontIndex];
-      drawSettingsRow(y, "Choice Font", val, selected);
+      drawSettingsRow(y, Str::SET_CHOICE_FONT, val, selected);
       break;
     }
     case SettingRow::MARGIN: {
       const char *val = marginName(_settings.marginPx);
-      drawSettingsRow(y, "Margin", val, selected);
+      drawSettingsRow(y, Str::SET_MARGIN, val, selected);
       break;
     }
     case SettingRow::FULL_REFRESH: {
       const char *val = refreshName(_settings.refreshInterval);
-      drawSettingsRow(y, "Full Refresh", val, selected);
+      drawSettingsRow(y, Str::SET_FULL_REFRESH, val, selected);
       break;
     }
     case SettingRow::SLEEP_TIMEOUT: {
       const char *val = sleepName(_settings.sleepTimeoutSec);
-      drawSettingsRow(y, "Sleep & Save", val, selected);
+      drawSettingsRow(y, Str::SET_SLEEP_SAVE, val, selected);
       break;
     }
     case SettingRow::OVERRIDE_FONT: {
-      const char *val = _settings.overrideStoryFont ? "On" : "Off";
-      drawSettingsRow(y, "Override Story Font", val, selected);
+      const char *val = _settings.overrideStoryFont ? Str::VAL_ON : Str::VAL_OFF;
+      drawSettingsRow(y, Str::SET_OVERRIDE_FONT, val, selected);
       break;
     }
     case SettingRow::SWITCH_FIRMWARE: {
       const char *val = _otherSlot.hasMeaningfulName() ? _otherSlot.projectName
-                                                       : "Other slot";
-      drawSettingsRow(y, "Switch Firmware", val, selected);
+                                                       : Str::VAL_OTHER_SLOT;
+      drawSettingsRow(y, Str::SET_SWITCH_FIRMWARE, val, selected);
       break;
     }
     case SettingRow::SD_FIRMWARE_UPDATE: {
-      drawSettingsRow(y, "SD Firmware Update", "", selected);
+      drawSettingsRow(y, Str::SET_SD_FIRMWARE_UPDATE, "", selected);
       break;
     }
     case SettingRow::FIRMWARE_VERSION: {
-      drawSettingsRow(y, "Firmware", EENK_VERSION_STR, selected);
+      drawSettingsRow(y, Str::SET_FIRMWARE, EENK_VERSION_STR, selected);
       break;
     }
     default:
@@ -351,7 +350,7 @@ void SettingsView::renderFooter() {
     return;
 
   FooterWidget footer;
-  footer.btnBack = {true, "Exit", "Back"};
+  footer.btnBack = {true, Str::BTN_EXIT, Str::BTN_BACK};
   SettingRow selectedRow =
       (_itemIndex >= 0 && _itemIndex < _visibleCount)
           ? _visibleRows[_itemIndex]
@@ -360,12 +359,12 @@ void SettingsView::renderFooter() {
     footer.btnConfirm = {false, "", "", false};
   } else if (selectedRow == SettingRow::SWITCH_FIRMWARE ||
              selectedRow == SettingRow::SD_FIRMWARE_UPDATE) {
-    footer.btnConfirm = {true, "Go", "Confirm", true};
+    footer.btnConfirm = {true, Str::BTN_GO, Str::BTN_CONFIRM, true};
   } else {
-    footer.btnConfirm = {true, "Change", "Confirm", true};
+    footer.btnConfirm = {true, Str::BTN_CHANGE, Str::BTN_CONFIRM, true};
   }
-  footer.btnPrev = {true, "Up", "Prev"};
-  footer.btnNext = {true, "Down", "Next"};
+  footer.btnPrev = {true, Str::BTN_UP, Str::BTN_PREV};
+  footer.btnNext = {true, Str::BTN_DOWN, Str::BTN_NEXT};
   footer.render(r, _display.getWidth(), _display.getHeight());
 }
 
@@ -391,9 +390,8 @@ void SettingsView::drawSettingsRow(int y, const char *label, const char *value,
 
         // Convert label to uppercase for neubrutalist style
         char upperLabel[64];
-        strncpy(upperLabel, label, sizeof(upperLabel) - 1);
-        upperLabel[sizeof(upperLabel) - 1] = '\0';
-        toUpper(upperLabel);
+        utf8SafeCopy(upperLabel, sizeof(upperLabel), label);
+        I18n::toUpper(upperLabel);
 
         int labelX = inX + LEFT_MARGIN;
         int labelY = inY + (inH - labelH) / 2;
@@ -410,14 +408,23 @@ void SettingsView::drawSettingsRow(int y, const char *label, const char *value,
         }
 
         // Value right-aligned within card
+        // The value never starts before the end of the label (whose width
+        // depends on the UI language) and is truncated if space runs out.
         if (value && value[0] != '\0') {
+          int labelW = r->getTextWidth(kFontHeading, upperLabel);
+          if (selected)
+            labelW += 2 * NeuStyle::PILL_PADDING_X + 2 * NeuStyle::PILL_RADIUS;
+          const int valueMinX = labelX + std::max(120, labelW + 16);
+          const int valueMaxX = inX + inW - LEFT_MARGIN;
+          std::string shown(value);
           int textW = r->getTextWidth(kFontNormal, value);
-          int valueX = inX + inW - LEFT_MARGIN - textW;
-          int valueMinX = labelX + 120;
-          if (valueX < valueMinX)
-            valueX = valueMinX;
+          if (textW > valueMaxX - valueMinX) {
+            shown = r->truncatedText(kFontNormal, value, valueMaxX - valueMinX);
+            textW = r->getTextWidth(kFontNormal, shown.c_str());
+          }
+          int valueX = std::max(valueMinX, valueMaxX - textW);
           int valueY = inY + (inH - bodyH) / 2;
-          r->drawText(kFontNormal, valueX, valueY, value, true);
+          r->drawText(kFontNormal, valueX, valueY, shown.c_str(), true);
         }
       });
 }

@@ -39,6 +39,8 @@
 #include "ui/MenuModalWidget.h"
 #include "ui/ModalDialogWidget.h"
 #include "ui/NeuStyle.h"
+#include "i18n/I18n.h"
+#include <Utf8.h>
 #include "ui/QuickMenuWidget.h"
 #include "ui/SettingsView.h"
 #include "ui/StoryMetadata.h"
@@ -4960,9 +4962,34 @@ void test_ota_slot_verify_image_stream() {
 
 #endif
 
+void test_i18n_helpers(void) {
+  // UTF-8 aware uppercase: ASCII + Latin-1 + oe ligature, byte length preserved.
+  std::string s = "réglages à l'œuvre: ça déçoit ÿ ß ÷";
+  const size_t len = s.size();
+  I18n::toUpper(s);
+  TEST_ASSERT_EQUAL_STRING("RÉGLAGES À L'ŒUVRE: ÇA DÉÇOIT ÿ ß ÷", s.c_str());
+  TEST_ASSERT_EQUAL(len, s.size());
+
+  char buf[16] = "préc.";
+  I18n::toUpper(buf);
+  TEST_ASSERT_EQUAL_STRING("PRÉC.", buf);
+
+  // Truncated multi-byte sequence must not read past the terminator.
+  char trunc[4] = {'a', (char)0xC3, 0, 'z'};
+  utf8ToUpperInPlace(trunc);
+  TEST_ASSERT_EQUAL_STRING("A\xC3", trunc);
+
+  // format() grows past its stack buffer.
+  std::string longArg(300, 'x');
+  std::string f = I18n::format("[%s] %u", longArg.c_str(), 7u);
+  TEST_ASSERT_EQUAL(longArg.size() + 4, f.size());
+  TEST_ASSERT_EQUAL_STRING("] 7", f.c_str() + f.size() - 3);
+}
+
 int main(int argc, char **argv) {
   UNITY_BEGIN();
   RUN_TEST(test_script_detector);
+  RUN_TEST(test_i18n_helpers);
 #ifdef PLATFORM_NATIVE
   RUN_TEST(test_sd_font_catalogue);
   RUN_TEST(test_rich_text_parser);

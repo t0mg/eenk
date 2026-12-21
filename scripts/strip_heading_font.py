@@ -3,13 +3,15 @@ import sys
 
 def main():
     """
-    Strips unused glyphs from an EpdFont C++ header file, keeping only standard ASCII 0x20-0x7E.
+    Strips unused glyphs from an EpdFont C++ header file, keeping only standard ASCII 0x20-0x7E
+    plus any extra code point ranges passed with --keep.
     
     Usage:
-        python scripts/strip_heading_font.py <font_name>
+        python scripts/strip_heading_font.py <font_name> [--keep MIN,MAX ...]
     
     Example:
         python scripts/strip_heading_font.py syne_bold_10
+        python scripts/strip_heading_font.py syne_bold_10 --keep 0xA0,0xFF --keep 0x152,0x153 --keep 0x178,0x178
         
     The script reads `lib/EpdFont/src/builtinFonts/<font_name>.h`, parses its
     bitmaps, glyphs, and intervals, keeps only codepoints in the range 0x20-0x7E,
@@ -18,10 +20,20 @@ def main():
     You can then manually rename the stripped file to replace the original.
     """
     if len(sys.argv) < 2:
-        print("Usage: strip_heading_font.py <font_name>")
+        print("Usage: strip_heading_font.py <font_name> [--keep MIN,MAX ...]")
         sys.exit(1)
         
     font_name = sys.argv[1]
+    keep_ranges = [(0x20, 0x7E)]
+    args = sys.argv[2:]
+    while args:
+        if args[0] == '--keep' and len(args) > 1:
+            lo, hi = (int(x, 0) for x in args[1].split(','))
+            keep_ranges.append((lo, hi))
+            args = args[2:]
+        else:
+            print(f"Unknown argument: {args[0]}")
+            sys.exit(1)
     path = f'lib/EpdFont/src/builtinFonts/{font_name}.h'
     out_path = f'lib/EpdFont/src/builtinFonts/{font_name}_stripped.h'
     
@@ -65,7 +77,7 @@ def main():
     
     for start, end, offset in intervals:
         for cp in range(start, end + 1):
-            if 0x20 <= cp <= 0x7E:
+            if any(lo <= cp <= hi for lo, hi in keep_ranges):
                 # Keep this character
                 g = glyphs[glyph_idx]
                 w, h, ax, l, t, dlen, doff = g

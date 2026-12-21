@@ -1,4 +1,5 @@
 #include "ModalDialogWidget.h"
+#include "../i18n/I18n.h"
 #include "FooterWidget.h"
 #include "HeaderWidget.h"
 #include "NeuStyle.h"
@@ -105,8 +106,7 @@ bool ModalDialogWidget::show(IDisplay &display, IInput &input,
     // White text centered in the black bar
     // Convert title to uppercase
     std::string upperTitle(title);
-    for (auto &c : upperTitle)
-      c = toupper(c);
+    I18n::toUpper(upperTitle);
     int tw = renderer->getTextWidth(fontHeading, upperTitle.c_str());
     int titleTextY = titleBarY + (titleBarH - headingLineH) / 2;
     renderer->drawText(fontHeading, dlgX + (DLG_W - tw) / 2, titleTextY,
@@ -132,10 +132,10 @@ bool ModalDialogWidget::show(IDisplay &display, IInput &input,
 
   // Render footer using FooterWidget
   FooterWidget footer;
-  footer.btnBack = {true, "CANCEL", "Back", false};
+  footer.btnBack = {true, Str::BTN_CANCEL, Str::BTN_BACK, false};
   footer.btnConfirm = {false, "", "", false};
   footer.btnPrev = {false, "", "", false};
-  footer.btnNext = {true, "CONFIRM", "Confirm", true}; // isPill = true
+  footer.btnNext = {true, Str::BTN_CONFIRM, Str::BTN_CONFIRM, true}; // isPill = true
   footer.render(renderer, dispW, dispH);
 
   display.present();
