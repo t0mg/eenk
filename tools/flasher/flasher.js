@@ -44,9 +44,20 @@ function emitMetric(e, d1 = '', d2 = '', d3 = '') {
 }
 
 /* ── State ──────────────────────────────────────────────────────── */
+const TARGET_LABELS = {
+  X3: 'Xteink X3',
+  X4: 'Xteink X4',
+  X4Classic: 'Xteink X4 Classic',
+  X4Pro: 'Xteink X4 Pro',
+};
+
+function formatTargetLabel(target) {
+  return TARGET_LABELS[target] || target || '—';
+}
+
 const state = {
   step: 1,
-  target: null,   // 'X3' | 'X4' | 'X4Pro'
+  target: null,   // 'X3' | 'X4' | 'X4Classic' | 'X4Pro'
   mode: null,   // 'install' | 'factory' | 'backup' | 'switch'
   releaseTag: null,
   manifest: null,
@@ -178,7 +189,7 @@ step3Next.addEventListener('click', () => goToStep(4));
 
 /* ── Step 4: Render ─────────────────────────────────────────────── */
 function renderStep4() {
-  summaryTarget.textContent = state.target || '—';
+  summaryTarget.textContent = formatTargetLabel(state.target);
   summaryMode.textContent = {
     install: 'Install or Update eenk',
     factory: 'Clean Install (Erase All)',
@@ -607,7 +618,7 @@ function verifyChipMatchesEntry(loader, entry) {
   if (normDetected && normExpected && !normDetected.startsWith(normExpected) && !normExpected.startsWith(normDetected)) {
     throw new Error(
       `Wrong hardware target selected: connected chip is ${detectedChip}, ` +
-      `but ${state.target} expects ${entry.chip.toUpperCase()}. Go back to Step 2 and select the right device.`
+      `but ${formatTargetLabel(state.target)} expects ${entry.chip.toUpperCase()}. Go back to Step 2 and select the right device.`
     );
   }
 }
@@ -1028,7 +1039,11 @@ async function flashFromManifest(loader) {
   const manifestMode = (state.mode === 'install') ? 'update' : state.mode;
   const entry = manifest?.targets?.[state.target]?.[manifestMode];
   if (!entry || !entry.binaries?.length) {
-    throw new Error(`No binaries defined in manifest for ${state.target}/${manifestMode}`);
+    const rel = manifest.release || state.releaseTag || 'this release';
+    throw new Error(
+      `${formatTargetLabel(state.target)} is not included in ${rel}. ` +
+      `Select a newer release (click "Show all" to include pre-releases/nightlies).`
+    );
   }
 
   verifyChipMatchesEntry(loader, entry);

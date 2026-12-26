@@ -224,9 +224,11 @@ test('validatePartitionLayout enforces A/B slots and C3 story cache partition', 
   const legacy = H.parsePartitionTable(buildPartitionTableBin(LEGACY_01X_PARTITIONS));
 
   assert.equal(H.validatePartitionLayout({ target: 'X4', partTable: std }).ok, true);
+  assert.equal(H.validatePartitionLayout({ target: 'X4Classic', partTable: std }).ok, true);
   assert.equal(H.validatePartitionLayout({ target: 'X4Pro', partTable: std }).ok, true);
 
-  // CrossPlay S3 layout has no spiffs: allowed on X4Pro (PSRAM), rejected on X3/X4 (FlashCache)
+  // CrossPlay S3 layout has no spiffs: allowed on X4Pro/X4Classic (PSRAM), rejected on X3/X4 (FlashCache)
+  assert.equal(H.validatePartitionLayout({ target: 'X4Classic', partTable: cpS3 }).ok, true);
   assert.equal(H.validatePartitionLayout({ target: 'X4Pro', partTable: cpS3 }).ok, true);
   const c3NoSpiffs = H.validatePartitionLayout({ target: 'X4', partTable: cpS3 });
   assert.equal(c3NoSpiffs.ok, false);
@@ -447,8 +449,10 @@ test('flasher HTML/JS/CSS wiring: valid syntax, all IDs exist, progress activity
     );
   }
 
-  // Verify Intro step (no mandatory disclaimer checkbox) and exactly 4 mode cards
+  // Verify Intro step (no mandatory disclaimer checkbox), 4 target cards, and 4 mode cards
   assert.ok(!html.includes('id="unlock-confirm"'), 'Step 1 must not require a disclaimer checkbox');
+  const targetCards = [...html.matchAll(/data-target="([^"]+)"/g)].map((m) => m[1]);
+  assert.deepEqual(targetCards, ['X3', 'X4', 'X4Classic', 'X4Pro'], 'Step 2 must include X3, X4, X4Classic, and X4Pro');
   const modeCards = [...html.matchAll(/data-mode="[^"]+"/g)];
   assert.equal(modeCards.length, 4, 'Step 3 must have exactly 4 mode options');
   assert.ok(html.includes('data-mode="switch"'), 'Step 3 must include switch/restore mode');

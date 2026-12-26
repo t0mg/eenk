@@ -12,14 +12,14 @@
       "id": "home",
       "title": "Home",
       "fullTitle": "eenk — Interactive Fiction Firmware for Xteink E-Ink Devices",
-      "description": "eenk is an open-source custom firmware for Xteink X3, X4, and X4 Pro e-ink devices that runs inkle's Ink interactive fiction stories with CrossPoint dual-boot support.",
+      "description": "eenk is an open-source custom firmware for Xteink X3, X4, X4 Classic, and X4 Pro e-ink devices that runs inkle's Ink interactive fiction stories with CrossPoint dual-boot support.",
       "src": "pages/home.md",
       "out": "index.html"
     },
     {
       "id": "userguide",
       "title": "User Guide",
-      "description": "Step-by-step guide to installing eenk, dual-booting with CrossPoint, configuring custom fonts, and playing Ink interactive fiction on Xteink X3, X4, and X4 Pro.",
+      "description": "Step-by-step guide to installing eenk, dual-booting with CrossPoint, configuring custom fonts, and playing Ink interactive fiction on Xteink X3, X4, X4 Classic, and X4 Pro.",
       "src": "pages/userguide.md",
       "out": "userguide/index.html"
     },
@@ -43,7 +43,7 @@
     {
       "id": "flasher",
       "title": "Flasher",
-      "description": "Flash eenk firmware directly from your browser over USB to Xteink X3, X4, and X4 Pro e-ink devices with OTA and CrossPoint dual-boot support.",
+      "description": "Flash eenk firmware directly from your browser over USB to Xteink X3, X4, X4 Classic, and X4 Pro e-ink devices with OTA and CrossPoint dual-boot support.",
       "src": null,
       "out": "flasher/index.html",
       "external": "../flasher/index.html"

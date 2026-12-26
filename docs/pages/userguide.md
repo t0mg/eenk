@@ -15,6 +15,7 @@ Both **USB-unlocked** and **USB-locked** Xteink devices are supported. USB-unloc
 | Device | Processor | Notes |
 |---|---|---|
 | **Xteink X4** | ESP32-C3 | Reference platform |
+| **Xteink X4 Classic** | ESP32-S3 | Physical buttons only (no touch or frontlight); extra PSRAM is used for faster story loading |
 | **Xteink X4 Pro** | ESP32-S3 | Touch and backlight are supported; extra PSRAM is used for faster story loading |
 | **Xteink X3** | ESP32-C3 | Same chip as X4 with different screen resolution, now also supported |
 
@@ -26,7 +27,7 @@ eenk works alongside stock Xteink firmware and [CrossPoint Reader](https://cross
 ### Method 1: Web Flasher (USB-Unlocked Devices)
 
 1. Connect your device via USB-C and open the [Web Flasher](../flasher/) in Chrome or Edge (or inside the [eenky IDE](../eenky)).
-2. Select your device (`X3`, `X4`, or `X4 Pro`).
+2. Select your device (`X3`, `X4`, `X4 Classic`, or `X4 Pro`).
 3. Choose a mode:
    - **Install or Update eenk (Recommended):** Works for both first-time installs and updates. If CrossPoint or another firmware is detected, you can choose **Dual-boot** (keep both) or **Overwrite**.
    - **Clean Install (Erase All):** Wipes everything and installs eenk from scratch. Only needed when upgrading from eenk 0.1.x or fixing a broken install.
@@ -41,6 +42,7 @@ USB-locked devices cannot use the Web Flasher, but you can install and update ee
 
 1. Download the app-only firmware from the [latest GitHub Release](https://github.com/t0mg/eenk/releases/latest):
    - **X3 or X4:** `x3x4-firmware.bin`
+   - **X4 Classic:** `x4c-firmware.bin`
    - **X4 Pro:** `x4pro-firmware.bin`
    *(Do **not** use `*-firmware-factory.bin`.)*
 2. Copy the `.bin` file to your MicroSD card (outside `/stories`, `/books`, and `/fonts`).
@@ -62,7 +64,7 @@ Right now, switching is one-tap from **eenk**, while returning from **CrossPoint
 - **eenk → CrossPoint / other firmware (~1 second):**
   Open **Options → Switch Firmware**, or select **Switch to CrossPoint** in the Story Menu. Your story progress is saved automatically and the device reboots straight into the other slot.
 - **CrossPoint → eenk (on-device, no computer needed):**
-  1. Make sure you have a copy of the app-only eenk binary on your MicroSD card (outside `/stories`, `/books`, and `/fonts`): `x3x4-firmware.bin` for X3/X4 or `x4pro-firmware.bin` for X4 Pro from the [latest GitHub Release](https://github.com/t0mg/eenk/releases/latest).
+  1. Make sure you have a copy of the app-only eenk binary on your MicroSD card (outside `/stories`, `/books`, and `/fonts`): `x3x4-firmware.bin` for X3/X4, `x4c-firmware.bin` for X4 Classic, or `x4pro-firmware.bin` for X4 Pro from the [latest GitHub Release](https://github.com/t0mg/eenk/releases/latest).
   2. In CrossPoint, open **SD Firmware Update**, pick the eenk `.bin` file, and confirm (~15 seconds). CrossPoint remains installed in its own slot.
   *(Tip: If you installed dual-boot over USB using the Web Flasher, copy this `.bin` to your MicroSD card once so you can switch back to eenk anytime without a computer.)*
 - **CrossPoint / Stock / other firmware → eenk (over USB, unlocked devices only):**
@@ -94,6 +96,8 @@ Right now, switching is one-tap from **eenk**, while returning from **CrossPoint
 ### Hardware Controls & Navigation
 
 The Xteink X3 and X4 have 4 chin buttons that we call (from left to right) **BACK**, **CONFIRM**, **LEFT**, **RIGHT**. Additionally there are 3 buttons on the right side of the display, from top to bottom: **POWER**, **UP**, **DOWN**.
+
+The Xteink X4 Classic has the same 4 chin buttons (**BACK**, **CONFIRM**, **LEFT**, **RIGHT**), plus side page-turn buttons (**UP** on the left side, **DOWN** and **POWER** on the right side), with no touchscreen or frontlight.
 
 The Xteink X4 Pro has 3 physical buttons on the sides: **LEFT** on one side, and **RIGHT** and **POWER** on the other. A single additional capacitive button (**MENU**) is located at the center of the chin below the display.
 
@@ -201,10 +205,10 @@ The loading process differs depending on your hardware model:
 
 - **Xteink X4 / X3 (ESP32-C3)**:
   Because the ESP32-C3 has less internal RAM than an original [Commodore Amiga 500](https://en.wikipedia.org/wiki/Amiga_500), eenk uses the unused **3.375 MB `spiffs` partition** in the CrossPoint-compatible layout as a raw flash cache for Ink stories (with automatic fallback to legacy `ink_cache` partitions). When you select a new story, eenk streams it from the SD card into flash and runs it via zero-copy memory-mapped flash. Resuming the same story is fast because it is already cached; switching stories rewrites the cache.
-- **Xteink X4 Pro (ESP32-S3)**:
-  With 8MB of additional PSRAM, the X4 Pro loads stories directly into memory every time, without needing a flash cache.
+- **Xteink X4 Pro / X4 Classic (ESP32-S3)**:
+  With 8MB of additional PSRAM, the X4 Pro and X4 Classic load stories directly into memory every time, without needing a flash cache.
 
-  > Note: Both X3/X4 and X4 Pro use the same CrossPoint-compatible symmetric A/B partition table (`6.25 MB app0 / 6.25 MB app1 / 3.375 MB spiffs`), so you can switch between eenk and CrossPoint via SD card without repartitioning.
+  > Note: All supported devices (X3, X4, X4 Classic, and X4 Pro) use the same CrossPoint-compatible symmetric A/B partition table (`6.25 MB app0 / 6.25 MB app1 / 3.375 MB spiffs`), so you can switch between eenk and CrossPoint via SD card without repartitioning.
 
 ### Reading, Scrolling & Making Choices
 
@@ -312,8 +316,8 @@ If you ever encounter an issue or a corrupted firmware flash, eenk provides buil
 
 - **Xteink X3 / X4 Recovery**:
   Power on the device while holding the **UP** button. This launches the in-app SD Firmware Updater in recovery mode before loading any story. (Long-press **Power** to sleep and exit recovery without flashing.)
-- **Xteink X4 Pro Recovery**:
-  Power on the device while holding the **LEFT** button (GPIO0) to launch the in-app SD Firmware Updater in recovery mode.
+- **Xteink X4 Pro / X4 Classic Recovery**:
+  Power on the device while holding the left side button (**LEFT** on X4 Pro / **UP** on X4 Classic, GPIO0) to launch the in-app SD Firmware Updater in recovery mode.
 - **USB Bootloader Reflash**:
   If the device does not turn on normally, hold the **UP/BOOT** button while plugging in the USB cable to enter ESP32 ROM bootloader mode, then reflash using the [Web Flasher](../flasher/).
 

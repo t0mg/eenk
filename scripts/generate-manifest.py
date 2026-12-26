@@ -71,16 +71,20 @@ def build_manifest(release: str, base_url: str, artifacts_dir: str) -> dict:
     ok = True
 
     # Expected artifact filenames (produced by PlatformIO + merge_firmware.py)
-    X4_FACTORY   = 'x3x4-firmware-factory.bin'   # renamed by CI from x3x4 build
-    X4_APP       = 'x3x4-firmware.bin'
+    X4_FACTORY    = 'x3x4-firmware-factory.bin'   # renamed by CI from x3x4 build
+    X4_APP        = 'x3x4-firmware.bin'
     X4PRO_FACTORY = 'x4pro-firmware-factory.bin'
-    X4PRO_APP    = 'x4pro-firmware.bin'
+    X4PRO_APP     = 'x4pro-firmware.bin'
+    X4C_FACTORY   = 'x4c-firmware-factory.bin'
+    X4C_APP       = 'x4c-firmware.bin'
 
     print("Checking artifacts:")
     ok &= check_artifact(artifacts_dir, X4_FACTORY,    'X3/X4 factory image')
     ok &= check_artifact(artifacts_dir, X4_APP,        'X3/X4 app binary')
     ok &= check_artifact(artifacts_dir, X4PRO_FACTORY, 'X4 Pro factory image')
     ok &= check_artifact(artifacts_dir, X4PRO_APP,     'X4 Pro app binary')
+    ok &= check_artifact(artifacts_dir, X4C_FACTORY,   'X4 Classic factory image')
+    ok &= check_artifact(artifacts_dir, X4C_APP,       'X4 Classic app binary')
 
     if not ok:
         print("\nERROR: One or more artifacts are missing. Aborting.", file=sys.stderr)
@@ -118,6 +122,22 @@ def build_manifest(release: str, base_url: str, artifacts_dir: str) -> dict:
         ]
     }
 
+    x4c_factory_entry = {
+        "chip": "esp32s3",
+        "description": "Full erase and install (X4 Classic). Writes bootloader, partition table, and application.",
+        "binaries": [
+            {"offset": X4PRO_OFFSETS['factory_merged'], "url": make_url(base_url, X4C_FACTORY)}
+        ]
+    }
+
+    x4c_update_entry = {
+        "chip": "esp32s3",
+        "description": "App update only (X4 Classic). Preserves NVS user settings.",
+        "binaries": [
+            {"offset": X4PRO_OFFSETS['app0'], "url": make_url(base_url, X4C_APP)}
+        ]
+    }
+
     crosspoint_entry = {
         "description": "CrossPoint / Stock Restore. Binaries sourced externally — see flasher UI.",
         "binaries": []
@@ -136,6 +156,11 @@ def build_manifest(release: str, base_url: str, artifacts_dir: str) -> dict:
             "X4": {
                 "factory":    x4_factory_entry,
                 "update":     x4_update_entry,
+                "crosspoint": crosspoint_entry
+            },
+            "X4Classic": {
+                "factory":    x4c_factory_entry,
+                "update":     x4c_update_entry,
                 "crosspoint": crosspoint_entry
             },
             "X4Pro": {

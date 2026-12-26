@@ -81,6 +81,12 @@ jobs:
               factory: x4pro-firmware-factory.bin
               app:     x4pro-firmware.bin
 
+          - env: x4c
+            artifact: x4c-firmware
+            rename:
+              factory: x4c-firmware-factory.bin
+              app:     x4c-firmware.bin
+
     steps:
       - name: Checkout
         uses: actions/checkout@v4

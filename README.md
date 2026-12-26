@@ -1,12 +1,12 @@
 # eenk - Interactive Fiction Firmware for ESP32 based Xteink ereaders
 
-Welcome to **eenk**, a custom firmware designed to run **Ink** interactive fiction stories on the ESP32 based Xteink ereaders (X3, X4, X4 Pro), utilizing the [inkcpp](https://github.com/t0mg/inkcpp) C++ runtime.
+Welcome to **eenk**, a custom firmware designed to run **Ink** interactive fiction stories on the ESP32 based Xteink ereaders (X3, X4, X4 Classic, X4 Pro), utilizing the [inkcpp](https://github.com/t0mg/inkcpp) C++ runtime.
 
 > [!TIP]
 > If you are interested in installing and using eenk rather than looking at firmware development, check out the [eenk website](https://t0mg.github.io/eenk/)!
 
 > [!NOTE]
-> **USB-Lock & Dual-Boot support (since v0.2.0)**: Because `eenk` shares the symmetric A/B partition table with [CrossPoint](https://crosspointreader.com/), both USB-unlocked and USB-locked X3/X4/X4 Pro devices can **dual-boot `eenk` alongside CrossPoint** (flashing `x3x4-firmware.bin` / `x4pro-firmware.bin` from MicroSD or via the OTA-aware Web Flasher) and switch back in ~1 second from **Options → Switch Firmware** or the **Story Menu**.
+> **USB-Lock & Dual-Boot support (since v0.2.0)**: Because `eenk` shares the symmetric A/B partition table with [CrossPoint](https://crosspointreader.com/), both USB-unlocked and USB-locked X3/X4/X4 Classic/X4 Pro devices can **dual-boot `eenk` alongside CrossPoint** (flashing `x3x4-firmware.bin` / `x4c-firmware.bin` / `x4pro-firmware.bin` from MicroSD or via the OTA-aware Web Flasher) and switch back in ~1 second from **Options → Switch Firmware** or the **Story Menu**.
 
 This project supports the following build configurations managed via PlatformIO:
 - **`native`**: A desktop simulation of the runtime, using an 800x480 SDL2 graphical window to simulate the e-ink display for testing.
@@ -16,7 +16,7 @@ This project supports the following build configurations managed via PlatformIO:
 - **`sticky`**: The firmware build for ESP32-S3 hardware (Seeed Studio reTerminal Sticky).
 
 > [!CAUTION]
-> X4 Classic and Sticky have not yet been tested on actual hardware and are therefore currently not distributed in eenk releases.
+> Seeed Studio reTerminal Sticky has not yet been tested on actual hardware and is therefore currently not distributed in eenk releases.
 
 ---
 
@@ -143,7 +143,7 @@ eenky (the IDE) uses the same scheme but is versioned **independently** - its `p
 
 ### CI release channels
 
-The GitHub Actions workflow ([`.github/workflows/deploy-docs.yml`](.github/workflows/deploy-docs.yml)) handles all firmware builds and creates GitHub Releases automatically.
+The GitHub Actions workflow ([`.github/workflows/release.yml`](.github/workflows/release.yml)) handles all firmware builds and creates GitHub Releases automatically.
 
 | Trigger | Tag generated | `prerelease` flag | Web flasher |
 |---------|--------------|-------------------|-------------|

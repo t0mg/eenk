@@ -195,7 +195,7 @@ function renderJsonLd(page, fullTitle, description, pageUrl, ogImageUrl) {
       name: 'eenk',
       description,
       applicationCategory: 'UtilitiesApplication',
-      operatingSystem: 'ESP32, Xteink X3, Xteink X4, Xteink X4 Pro',
+      operatingSystem: 'ESP32, Xteink X3, Xteink X4, Xteink X4 Classic, Xteink X4 Pro',
       url: pageUrl,
       downloadUrl: `${site.githubUrl}/releases/latest`,
       screenshot: ogImageUrl,

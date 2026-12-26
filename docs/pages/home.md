@@ -82,6 +82,7 @@ Write interactive stories with the [**eenky** IDE](eenky/) (or any other text ed
 |--------|-----|------------|-------|
 | **X3** | ESP32-C3 | 792 × 528 | Original model, 4 chin buttons |
 | **X4** | ESP32-C3 | 800 × 480 | Narrower display and a real USB C port |
+| **X4 Classic** | ESP32-S3 | 800 × 480 | 8 MB PSRAM, physical buttons only (no touch or frontlight) |
 | **X4 Pro** | ESP32-S3 | 800 × 480 | Way more RAM, touchscreen, backlight |
 
 ## Quick Start

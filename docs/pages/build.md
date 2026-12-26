@@ -71,25 +71,26 @@ Use `W`/`S` or arrow keys to navigate, `Enter` to confirm.
 
 ## Building the firmware
 
-### Xteink X3 / X4 (`esp32c3`)
+### Xteink X3 / X4 (`x3x4`)
 
 ```powershell
-pio run -e esp32c3
+pio run -e x3x4
 ```
 
 Outputs:
-- `.pio/build/esp32c3/firmware.bin` — app partition only (SD-flashable on both USB-locked and unlocked devices)
-- `.pio/build/esp32c3/firmware-factory.bin` — merged (bootloader + partitions + app), ready for Web Flasher
+- `.pio/build/x3x4/firmware.bin` — app partition only (SD-flashable on both USB-locked and unlocked devices)
+- `.pio/build/x3x4/firmware-factory.bin` — merged (bootloader + partitions + app), ready for Web Flasher
 
-### Xteink X4 Pro (`esp32s3`)
+### Xteink X4 Pro (`x4pro`) & Xteink X4 Classic (`x4c`)
 
 ```powershell
-pio run -e esp32s3
+pio run -e x4pro   # Xteink X4 Pro
+pio run -e x4c     # Xteink X4 Classic
 ```
 
 Outputs:
-- `.pio/build/esp32s3/firmware.bin` — app partition only (SD-flashable)
-- `.pio/build/esp32s3/firmware-factory.bin` — merged factory image for X4 Pro
+- `.pio/build/<env>/firmware.bin` — app partition only (SD-flashable)
+- `.pio/build/<env>/firmware-factory.bin` — merged factory image for Web Flasher
 
 ---
 
@@ -114,13 +115,14 @@ git diff test/golden/
 Connect your device via USB and run:
 
 ```powershell
-pio run -e esp32c3 -t upload
+pio run -e x3x4 -t upload
 ```
 
-or for the X4Pro:
+or for the X4 Pro / X4 Classic:
 
 ```powershell
-pio run -e esp32s3 -t upload
+pio run -e x4pro -t upload
+pio run -e x4c -t upload
 ```
 
 # eenky IDE development
