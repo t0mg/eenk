@@ -254,13 +254,13 @@ void Library::formatSize(uint32_t bytes, char *out, size_t outLen) {
     // Show as X.X MB
     uint32_t mb10 = (bytes * 10u) / (1024u * 1024u);
     if (mb10 % 10 == 0) {
-      snprintf(out, outLen, Str::SIZE_MB_INT_FMT, (unsigned int)(mb10 / 10));
+      snprintf(out, outLen, I18n::tr(StrId::SIZE_MB_INT_FMT), (unsigned int)(mb10 / 10));
     } else {
-      snprintf(out, outLen, Str::SIZE_MB_DEC_FMT, (unsigned int)(mb10 / 10),
+      snprintf(out, outLen, I18n::tr(StrId::SIZE_MB_DEC_FMT), (unsigned int)(mb10 / 10),
                (unsigned int)(mb10 % 10));
     }
   } else {
-    snprintf(out, outLen, Str::SIZE_KB_FMT, (unsigned int)((bytes + 512u) / 1024u));
+    snprintf(out, outLen, I18n::tr(StrId::SIZE_KB_FMT), (unsigned int)((bytes + 512u) / 1024u));
   }
 }
 
@@ -648,7 +648,7 @@ void Library::renderEntry(int index, int yPos, bool selected) {
 
         // Currently-loaded marker.
         if (e.isCurrentlyLoaded) {
-          r->drawText(FONT_SMALL, currentX, statusY + textOffsetY, Str::LIB_BADGE_LOADED,
+          r->drawText(FONT_SMALL, currentX, statusY + textOffsetY, I18n::tr(StrId::LIB_BADGE_LOADED),
                       ink);
         }
       });
@@ -670,15 +670,15 @@ void Library::renderEmpty() {
 
 #if defined(PLATFORM_ESP32) || defined(PLATFORM_NATIVE) ||                     \
     defined(PIO_UNIT_TESTING)
-  const char *line1 = Str::LIB_EMPTY_1;
-  const char *line2 = Str::LIB_EMPTY_2;
-  const char *line3 = Str::LIB_EMPTY_3;
+  const char *line1 = I18n::tr(StrId::LIB_EMPTY_1);
+  const char *line2 = I18n::tr(StrId::LIB_EMPTY_2);
+  const char *line3 = I18n::tr(StrId::LIB_EMPTY_3);
 
 #ifdef PLATFORM_ESP32
   if (!StorageType::isMounted()) {
-    line1 = Str::LIB_NO_SD_1;
-    line2 = Str::LIB_NO_SD_2;
-    line3 = Str::LIB_NO_SD_3;
+    line1 = I18n::tr(StrId::LIB_NO_SD_1);
+    line2 = I18n::tr(StrId::LIB_NO_SD_2);
+    line3 = I18n::tr(StrId::LIB_NO_SD_3);
   }
 #endif
 
@@ -704,10 +704,10 @@ void Library::renderFooter() {
     return;
 
   FooterWidget footer;
-  footer.btnBack = {true, Str::BTN_OPTIONS, Str::BTN_BACK, false};
-  footer.btnConfirm = {true, Str::BTN_OPEN, Str::BTN_CONFIRM, true}; // Pill
-  footer.btnPrev = {true, Str::BTN_PREV, Str::BTN_PREV, false};
-  footer.btnNext = {true, Str::BTN_NEXT, Str::BTN_NEXT, false};
+  footer.btnBack = {true, I18n::tr(StrId::BTN_OPTIONS), I18n::tr(StrId::BTN_BACK), false};
+  footer.btnConfirm = {true, I18n::tr(StrId::BTN_OPEN), I18n::tr(StrId::BTN_CONFIRM), true}; // Pill
+  footer.btnPrev = {true, I18n::tr(StrId::BTN_PREV), I18n::tr(StrId::BTN_PREV), false};
+  footer.btnNext = {true, I18n::tr(StrId::BTN_NEXT), I18n::tr(StrId::BTN_NEXT), false};
 
   footer.render(r, _display.getWidth(), _display.getHeight());
 }
@@ -795,8 +795,8 @@ void Library::launchStory(int index) {
   // Provide a visual cue that we registered the click before the ESP restarts
   bool isEpub = e.contentType == StoryEntry::ContentType::EPUB_BOOK;
   const char *titleStr =
-      isEpub ? (e.isCurrentlyLoaded ? Str::LIB_RESUMING_BOOK : Str::LIB_OPENING_BOOK)
-             : (e.isCurrentlyLoaded ? Str::LIB_RESUMING_STORY : Str::LIB_LOADING_STORY);
+      isEpub ? (e.isCurrentlyLoaded ? I18n::tr(StrId::LIB_RESUMING_BOOK) : I18n::tr(StrId::LIB_OPENING_BOOK))
+             : (e.isCurrentlyLoaded ? I18n::tr(StrId::LIB_RESUMING_STORY) : I18n::tr(StrId::LIB_LOADING_STORY));
   LoadingWidget::show(_display, titleStr, 1.0f);
 
   // Release SPI peripherals so the next boot can re-initialise them cleanly.
@@ -844,10 +844,10 @@ bool Library::run() {
       int dispH = _display.getHeight();
 
       FooterWidget footer;
-      footer.btnBack = {true, Str::BTN_OPTIONS, Str::BTN_BACK, false};
-      footer.btnConfirm = {true, Str::BTN_OPEN, Str::BTN_CONFIRM, true};
-      footer.btnPrev = {true, Str::BTN_PREV, Str::BTN_PREV, false};
-      footer.btnNext = {true, Str::BTN_NEXT, Str::BTN_NEXT, false};
+      footer.btnBack = {true, I18n::tr(StrId::BTN_OPTIONS), I18n::tr(StrId::BTN_BACK), false};
+      footer.btnConfirm = {true, I18n::tr(StrId::BTN_OPEN), I18n::tr(StrId::BTN_CONFIRM), true};
+      footer.btnPrev = {true, I18n::tr(StrId::BTN_PREV), I18n::tr(StrId::BTN_PREV), false};
+      footer.btnNext = {true, I18n::tr(StrId::BTN_NEXT), I18n::tr(StrId::BTN_NEXT), false};
 
       ButtonEvent touchEv =
           footer.getButtonEventAt(touchX, touchY, dispW, dispH);

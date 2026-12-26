@@ -184,35 +184,35 @@ void InkInputHandler::showStoryMenu(
   std::vector<std::string> menuOptions;
   std::vector<Action> optionActions;
 
-  menuOptions.push_back(Str::STORY_MENU_SAVE_EXIT);
+  menuOptions.push_back(I18n::tr(StrId::STORY_MENU_SAVE_EXIT));
   optionActions.push_back(EXIT_TO_MENU);
 
   if (saveMgr.hasUnnamedCheckpoint()) {
-    menuOptions.push_back(Str::STORY_MENU_REWIND_LAST);
+    menuOptions.push_back(I18n::tr(StrId::STORY_MENU_REWIND_LAST));
     optionActions.push_back(REWIND_CHECKPOINT);
   }
 
   if (saveMgr.hasNamedCheckpoints()) {
-    menuOptions.push_back(Str::STORY_MENU_REWIND_TO);
+    menuOptions.push_back(I18n::tr(StrId::STORY_MENU_REWIND_TO));
     optionActions.push_back(REWIND_NAMED);
   }
 
-  menuOptions.push_back(Str::STORY_MENU_RESTART);
+  menuOptions.push_back(I18n::tr(StrId::STORY_MENU_RESTART));
   optionActions.push_back(RESTART_STORY);
 
 #ifdef PLATFORM_ESP32
   ota_slot::OtaSlotInfo otherSlot;
   if (SdFirmwareUpdate::probeOtherSlot(otherSlot)) {
     std::string switchItem = otherSlot.hasMeaningfulName()
-                                 ? I18n::format(Str::STORY_MENU_SWITCH_TO_FMT, otherSlot.projectName)
-                                 : std::string(Str::STORY_MENU_SWITCH_FW);
+                                 ? I18n::format(I18n::tr(StrId::STORY_MENU_SWITCH_TO_FMT), otherSlot.projectName)
+                                 : std::string(I18n::tr(StrId::STORY_MENU_SWITCH_FW));
     menuOptions.push_back(switchItem);
     optionActions.push_back(SWITCH_FIRMWARE);
   }
 #endif
 
   int menuW = 0, menuH = 0;
-  int choice = ui.showMenuModal(_input, Str::STORY_MENU_TITLE, menuOptions, 0, "", 0, 0,
+  int choice = ui.showMenuModal(_input, I18n::tr(StrId::STORY_MENU_TITLE), menuOptions, 0, "", 0, 0,
                                 true, &menuW, &menuH);
   if (choice < 0 || choice >= static_cast<int>(optionActions.size())) {
     engine.requestRedraw();
@@ -243,15 +243,15 @@ void InkInputHandler::showStoryMenu(
       saved = saveMgr.writeSaveFile(engine.getStorage());
     }
     if (!saved) {
-      ui.showMessage(Str::SAVE_FAILED_TITLE, Str::SAVE_FAILED_LOW_MEM);
+      ui.showMessage(I18n::tr(StrId::SAVE_FAILED_TITLE), I18n::tr(StrId::SAVE_FAILED_LOW_MEM));
     }
     engine.setShouldSleep(false);
     engine.setState(InkEngine::State::DONE);
     break;
   }
   case REWIND_CHECKPOINT: {
-    if (ui.showConfirmDialog(_input, Str::CONFIRM_REWIND_TITLE,
-                             Str::CONFIRM_REWIND_LAST_MSG,
+    if (ui.showConfirmDialog(_input, I18n::tr(StrId::CONFIRM_REWIND_TITLE),
+                             I18n::tr(StrId::CONFIRM_REWIND_LAST_MSG),
                              "", menuW, menuH, false)) {
       int cpIdx = saveMgr.getUnnamedCheckpointIndex();
       if (cpIdx >= 0 && saveMgr.restoreCheckpoint(cpIdx, story, display, &engine.getStorage())) {
@@ -270,14 +270,14 @@ void InkInputHandler::showStoryMenu(
       submenuItems.push_back(nc.second);
     }
     int subW = 0, subH = 0;
-    int subChoice = ui.showMenuModal(_input, Str::STORY_MENU_REWIND_TO, submenuItems,
+    int subChoice = ui.showMenuModal(_input, I18n::tr(StrId::STORY_MENU_REWIND_TO), submenuItems,
                                      static_cast<int>(submenuItems.size()) - 1,
                                      "", menuW, menuH, false, &subW, &subH);
     if (subChoice >= 0 &&
         subChoice < static_cast<int>(namedCheckpoints.size())) {
       std::string confirmMsg = I18n::format(
-          Str::CONFIRM_REWIND_TO_FMT, namedCheckpoints[subChoice].second.c_str());
-      if (ui.showConfirmDialog(_input, Str::CONFIRM_REWIND_TITLE, confirmMsg.c_str(), "",
+          I18n::tr(StrId::CONFIRM_REWIND_TO_FMT), namedCheckpoints[subChoice].second.c_str());
+      if (ui.showConfirmDialog(_input, I18n::tr(StrId::CONFIRM_REWIND_TITLE), confirmMsg.c_str(), "",
                                subW, subH, false)) {
         size_t actualIdx = namedCheckpoints[subChoice].first;
         submenuItems.clear();
@@ -297,7 +297,7 @@ void InkInputHandler::showStoryMenu(
   }
   case RESTART_STORY: {
     if (ui.showConfirmDialog(
-            _input, Str::CONFIRM_RESTART_TITLE, Str::CONFIRM_RESTART_MSG, "",
+            _input, I18n::tr(StrId::CONFIRM_RESTART_TITLE), I18n::tr(StrId::CONFIRM_RESTART_MSG), "",
             menuW, menuH, false)) {
       saveMgr.clearAll(engine.getStorage());
       display.clearHistory();
@@ -313,9 +313,9 @@ void InkInputHandler::showStoryMenu(
 #ifdef PLATFORM_ESP32
     std::string prompt =
         otherSlot.hasMeaningfulName()
-            ? I18n::format(Str::SWITCH_SAVE_BOOT_FMT, otherSlot.projectName)
-            : std::string(Str::SWITCH_SAVE_BOOT_OTHER);
-    if (ui.showConfirmDialog(_input, Str::FW_SWITCH_ASK_TITLE, prompt.c_str(), "",
+            ? I18n::format(I18n::tr(StrId::SWITCH_SAVE_BOOT_FMT), otherSlot.projectName)
+            : std::string(I18n::tr(StrId::SWITCH_SAVE_BOOT_OTHER));
+    if (ui.showConfirmDialog(_input, I18n::tr(StrId::FW_SWITCH_ASK_TITLE), prompt.c_str(), "",
                              menuW, menuH, false)) {
       display.clearChoices();
       display.trimOldHistory(kHistoryTargetLines);
@@ -335,13 +335,13 @@ void InkInputHandler::showStoryMenu(
         saved = saveMgr.writeSaveFile(engine.getStorage());
       }
       if (!saved) {
-        ui.showMessage(Str::SAVE_FAILED_TITLE, Str::SAVE_FAILED_SWITCH_CANCELLED);
+        ui.showMessage(I18n::tr(StrId::SAVE_FAILED_TITLE), I18n::tr(StrId::SAVE_FAILED_SWITCH_CANCELLED));
         engine.setShouldSleep(false);
         engine.setState(InkEngine::State::DONE);
         break;
       }
       if (!SdFirmwareUpdate::switchToOtherSlotImmediate(IDisplay)) {
-        ui.showMessage(Str::FW_SWITCH_FAILED_TITLE, Str::SWITCH_FAILED_CORRUPT_OR_OTA);
+        ui.showMessage(I18n::tr(StrId::FW_SWITCH_FAILED_TITLE), I18n::tr(StrId::SWITCH_FAILED_CORRUPT_OR_OTA));
         engine.setShouldSleep(false);
         engine.setState(InkEngine::State::DONE);
       }

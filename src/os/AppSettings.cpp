@@ -10,6 +10,7 @@
 //
 // On PLATFORM_NATIVE all NVS calls are omitted; load() returns defaults().
 #include "AppSettings.h"
+#include "../i18n/I18n.h"
 #include <cstring>
 
 // ─── Static option tables
@@ -59,6 +60,7 @@ AppSettings AppSettings::defaults() {
   s.frontLightTemperature = 50;
   s.epubTextAlign = 0;       // Justify
   s.epubHyphenation = true;  // Enabled by default
+  s.language = 0;            // English (I18n::Language::EN)
   return s;
 }
 
@@ -83,6 +85,7 @@ static constexpr char kKeyFrontLightBrightness[] = "fled_br";
 static constexpr char kKeyFrontLightTemperature[] = "fled_tmp";
 static constexpr char kKeyEpubTextAlign[] = "epub_aln";
 static constexpr char kKeyEpubHyphenation[] = "epub_hyp";
+static constexpr char kKeyLanguage[] = "lang";
 
 AppSettings AppSettings::load() {
   AppSettings s = defaults();
@@ -121,6 +124,7 @@ AppSettings AppSettings::load() {
 #endif
   s.epubTextAlign = prefs.getUChar(kKeyEpubTextAlign, s.epubTextAlign);
   s.epubHyphenation = prefs.getUChar(kKeyEpubHyphenation, s.epubHyphenation ? 1 : 0) != 0;
+  s.language = prefs.getUChar(kKeyLanguage, s.language);
   prefs.end();
 
   // Clamp indices to valid range (guards against corruption / version skew).
@@ -132,6 +136,8 @@ AppSettings AppSettings::load() {
     s.choiceFontIndex = defaults().choiceFontIndex;
   if (s.epubTextAlign > 1)
     s.epubTextAlign = 0;
+  if (s.language >= static_cast<uint8_t>(I18n::Language::COUNT))
+    s.language = defaults().language;
 
   return s;
 }
@@ -154,6 +160,7 @@ void AppSettings::save() const {
   prefs.putUChar(kKeyFrontLightTemperature, frontLightTemperature);
   prefs.putUChar(kKeyEpubTextAlign, epubTextAlign);
   prefs.putUChar(kKeyEpubHyphenation, epubHyphenation ? 1 : 0);
+  prefs.putUChar(kKeyLanguage, language);
   prefs.end();
 }
 

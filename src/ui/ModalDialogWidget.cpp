@@ -132,10 +132,10 @@ bool ModalDialogWidget::show(IDisplay &display, IInput &input,
 
   // Render footer using FooterWidget
   FooterWidget footer;
-  footer.btnBack = {true, Str::BTN_CANCEL, Str::BTN_BACK, false};
+  footer.btnBack = {true, I18n::tr(StrId::BTN_CANCEL), I18n::tr(StrId::BTN_BACK), false};
   footer.btnConfirm = {false, "", "", false};
   footer.btnPrev = {false, "", "", false};
-  footer.btnNext = {true, Str::BTN_CONFIRM, Str::BTN_CONFIRM, true}; // isPill = true
+  footer.btnNext = {true, I18n::tr(StrId::BTN_CONFIRM), I18n::tr(StrId::BTN_CONFIRM), true}; // isPill = true
   footer.render(renderer, dispW, dispH);
 
   display.present();

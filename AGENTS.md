@@ -134,9 +134,11 @@ src/
 │   ├── compat/HalStorage.h     # Minimal HalStorage shim over SD_FS (SD / SD_MMC)
 │   └── LICENSE                 # CrossPoint Reader MIT license notice
 ├── i18n/
-│   ├── I18n.cpp/.h           # Compile-time UI language selection, format & UTF-8 uppercase helpers
-│   ├── lang_en.h             # English UI strings (reference table)
-│   └── lang_fr.h             # French UI strings
+│   ├── I18n.cpp/.h           # Runtime UI language selection (tr, setLanguage), format & UTF-8 uppercase helpers
+│   ├── StringIds.h           # X-macro list of every UI string id (enum class StrId)
+│   ├── I18nTables.h          # constexpr table builder shared by the language files
+│   ├── lang_en.cpp           # English UI strings (complete; fallback for every language)
+│   └── lang_fr.cpp           # French UI strings
 ├── hal/
 │   ├── IDisplay.h            # Display hardware abstraction interface
 │   ├── IFrontlight.h         # Frontlight hardware abstraction interface
@@ -386,9 +388,10 @@ After making firmware changes in eenk:
 
 ### UI Strings & Localization
 
-- Never hard-code user-visible text: add a key to `src/i18n/lang_en.h` **and every other** `lang_*.h`, then use `Str::KEY`. Use `I18n::format()` for strings with parameters (keep `%` conversions identical across languages).
+- Never hard-code user-visible text: add the key to `EENK_I18N_KEYS` in `src/i18n/StringIds.h` and its English text to `lang_en.cpp` (a compile-time check requires English to be complete), then use `I18n::tr(StrId::KEY)`. Other languages may lag behind: missing keys fall back to English, but please add translations when you can.
+- Use `I18n::format()` for strings with parameters; every translation must keep the English `%` conversions (enforced by `test_i18n_tables`).
+- The language is chosen at runtime (`AppSettings::language`, Options → Language), so never cache `I18n::tr()` results in statics, default arguments or files.
 - Uppercase UI text with `I18n::toUpper()` (UTF-8 aware), never byte-wise `toupper()`.
-- The language is selected at build time by `scripts/build_lang.py` (`EENK_LANG` env var or `custom_lang` option); verify new keys with `EENK_LANG=fr pio run -e x4c`.
 
 ### Platform Macros
 
@@ -397,7 +400,6 @@ After making firmware changes in eenk:
 | `PLATFORM_ESP32` | ESP32-C3 & ESP32-S3 builds | Hardware-specific code (GPIO, SPI, NVS, I2C) |
 | `PLATFORM_NATIVE` | Native/SDL builds | Desktop simulation stubs and SDL rendering |
 | `HAS_SD_CARD` | ESP32-C3 builds | SD card filesystem access |
-| `EENK_LANG_<CODE>` / `EENK_LANG_CODE` | Every build (from `scripts/build_lang.py`) | UI string table selection (`src/i18n/`) |
 
 ### Code Style
 

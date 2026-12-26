@@ -120,22 +120,13 @@ pio run -e x4pro -t upload
 
 ## UI Language
 
-The device interface (menus, settings, dialogs, error messages) is translated at **compile time**. Available languages: `en` (default) and `fr`.
+The device interface (menus, settings, dialogs, error messages) is available in **English** and **French**. Every firmware contains all languages: pick one on the device in **Options → Language**. The change applies immediately and is saved with the other settings (Recovery Mode uses it too).
 
-Pick the language for one build with the `EENK_LANG` environment variable:
-```sh
-EENK_LANG=fr pio run -e x4c                 # Linux / macOS
-$env:EENK_LANG="fr"; pio run -e x4c          # PowerShell
-```
-or set it permanently in `platformio.ini`, globally in `[common]` or per environment:
-```ini
-[env:x4c]
-custom_lang = fr
-```
+The desktop simulator does not persist settings; start it with `--lang fr` to preview the French interface.
 
-Story and book content are never translated: only the firmware's own interface is. Unit tests (`pio test`) ignore `custom_lang` and always use English so golden screenshots stay stable.
+Story and book content are never translated: only the firmware's own interface is.
 
-**Adding a language:** copy `src/i18n/lang_en.h` to `src/i18n/lang_<code>.h`, translate every string (keep the `%` conversions of `*_FMT` strings identical), add an `#elif defined(EENK_LANG_<CODE>)` branch in `src/i18n/I18n.h`, then build with `EENK_LANG=<code>`. A missing key is a compile error. The built-in heading font covers Latin-1 and Œ/œ; the body fonts also cover Latin Extended, Greek, Cyrillic, Arabic and Thai.
+**Adding a language:** add it to `I18n::Language` (with its name and code) in `src/i18n/I18n.h` / `I18n.cpp`, create `src/i18n/lang_<code>.cpp` from `lang_fr.cpp` and return its table from `tableFor()`. Strings a language does not translate fall back to English, and `test_i18n_tables` checks that every translation keeps the same `%` conversions as English. The built-in heading font covers Latin-1 and Œ/œ; the body fonts also cover Latin Extended, Greek, Cyrillic, Arabic and Thai.
 
 ---
 

@@ -202,10 +202,10 @@ int MenuModalWidget::show(IDisplay &display, IInput &input,
 
     // Render footer
     FooterWidget footer;
-    footer.btnBack = {true, Str::BTN_BACK, Str::BTN_BACK, false};
-    footer.btnConfirm = {true, Str::BTN_SELECT, Str::BTN_SELECT, true}; // Pill
-    footer.btnPrev = {true, Str::BTN_PREV, Str::BTN_PREV, false};
-    footer.btnNext = {true, Str::BTN_NEXT, Str::BTN_NEXT, false};
+    footer.btnBack = {true, I18n::tr(StrId::BTN_BACK), I18n::tr(StrId::BTN_BACK), false};
+    footer.btnConfirm = {true, I18n::tr(StrId::BTN_SELECT), I18n::tr(StrId::BTN_SELECT), true}; // Pill
+    footer.btnPrev = {true, I18n::tr(StrId::BTN_PREV), I18n::tr(StrId::BTN_PREV), false};
+    footer.btnNext = {true, I18n::tr(StrId::BTN_NEXT), I18n::tr(StrId::BTN_NEXT), false};
     footer.render(renderer, dispW, dispH);
 
     display.present();

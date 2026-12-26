@@ -91,7 +91,7 @@ void onFlashProgress(size_t written, size_t total, void* ctx) {
   const unsigned pct = total > 0 ? static_cast<unsigned>((written * 100) / total) : 0;
   if (pct < p->lastPct + 5 && pct != 100) return;
   p->lastPct = pct;
-  p->ui->showLoading(Str::FW_UPDATING, pct / 100.0f);
+  p->ui->showLoading(I18n::tr(StrId::FW_UPDATING), pct / 100.0f);
 }
 
 void drainStaleInput(IInput& input, unsigned long ms) {
@@ -205,11 +205,11 @@ const char* SdFirmwareUpdate::basenameOf(const char* path) {
 
 void SdFirmwareUpdate::formatSize(uint32_t bytes, char* out, size_t outLen) {
   if (bytes < 1024) {
-    snprintf(out, outLen, Str::SIZE_BYTES_FMT, (unsigned)bytes);
+    snprintf(out, outLen, I18n::tr(StrId::SIZE_BYTES_FMT), (unsigned)bytes);
   } else if (bytes < 1024 * 1024) {
-    snprintf(out, outLen, Str::SIZE_KB_FMT, (unsigned)(bytes / 1024));
+    snprintf(out, outLen, I18n::tr(StrId::SIZE_KB_FMT), (unsigned)(bytes / 1024));
   } else {
-    snprintf(out, outLen, Str::SIZE_MB_FLOAT_FMT, bytes / (1024.0f * 1024.0f));
+    snprintf(out, outLen, I18n::tr(StrId::SIZE_MB_FLOAT_FMT), bytes / (1024.0f * 1024.0f));
   }
 }
 
@@ -222,7 +222,7 @@ void SdFirmwareUpdate::scanForFirmware(std::vector<std::string>& outPaths) {
 bool SdFirmwareUpdate::validateFirmware(const std::string& path, std::string& outError) {
   File f = SD_FS.open(path.c_str(), FILE_READ);
   if (!f) {
-    outError = Str::FW_ERR_OPEN;
+    outError = I18n::tr(StrId::FW_ERR_OPEN);
     return false;
   }
   const size_t fwSize = f.size();
@@ -233,13 +233,13 @@ bool SdFirmwareUpdate::validateFirmware(const std::string& path, std::string& ou
   const esp_partition_t* dest = esp_ota_get_next_update_partition(nullptr);
   if (!dest) {
     Serial.println("[FW] no next-update partition available");
-    outError = Str::FW_ERR_INVALID;
+    outError = I18n::tr(StrId::FW_ERR_INVALID);
     return false;
   }
   if (fwSize > dest->size) {
     Serial.printf("[FW] firmware (%u bytes) exceeds partition (%u bytes)\n", (unsigned)fwSize,
                   (unsigned)dest->size);
-    outError = Str::FW_ERR_TOO_LARGE;
+    outError = I18n::tr(StrId::FW_ERR_TOO_LARGE);
     return false;
   }
 
@@ -247,13 +247,13 @@ bool SdFirmwareUpdate::validateFirmware(const std::string& path, std::string& ou
   if (vr != firmware_flash::Result::OK) {
     Serial.printf("[FW] image validation failed: %s\n", firmware_flash::resultName(vr));
     if (vr == firmware_flash::Result::TOO_LARGE) {
-      outError = Str::FW_ERR_TOO_LARGE;
+      outError = I18n::tr(StrId::FW_ERR_TOO_LARGE);
     } else if (vr == firmware_flash::Result::TOO_SMALL) {
-      outError = Str::FW_ERR_TOO_SMALL;
+      outError = I18n::tr(StrId::FW_ERR_TOO_SMALL);
     } else if (vr == firmware_flash::Result::BAD_CHIP || vr == firmware_flash::Result::WRONG_BOARD) {
-      outError = Str::FW_ERR_WRONG_DEVICE;
+      outError = I18n::tr(StrId::FW_ERR_WRONG_DEVICE);
     } else {
-      outError = Str::FW_ERR_INVALID;
+      outError = I18n::tr(StrId::FW_ERR_INVALID);
     }
     return false;
   }
@@ -337,7 +337,7 @@ bool SdFirmwareUpdate::switchToOtherSlotImmediate(IDisplay& display) {
     return false;
   }
   SystemUI ui(display);
-  ui.showMessage(Str::FW_SWITCHING_TITLE, Str::FW_RESTARTING);
+  ui.showMessage(I18n::tr(StrId::FW_SWITCHING_TITLE), I18n::tr(StrId::FW_RESTARTING));
   delay(800);
   ESP.restart();
   return true;
@@ -369,7 +369,7 @@ void SdFirmwareUpdate::switchToOtherSlot(IDisplay& display, IInput& input) {
   ota_slot::OtaSlotInfo info;
   const esp_partition_t* dest = esp_ota_get_next_update_partition(nullptr);
   if (!dest || !probeOtherSlot(info)) {
-    ui.showMessage(Str::SET_SWITCH_FIRMWARE, Str::FW_NO_VALID_OTHER);
+    ui.showMessage(I18n::tr(StrId::SET_SWITCH_FIRMWARE), I18n::tr(StrId::FW_NO_VALID_OTHER));
     waitForDismiss(sleepInput, display);
     restoreSleep();
     return;
@@ -383,12 +383,12 @@ void SdFirmwareUpdate::switchToOtherSlot(IDisplay& display, IInput& input) {
       name += info.version;
       name += ")";
     }
-    prompt = I18n::format(Str::FW_BOOT_FMT, name.c_str());
+    prompt = I18n::format(I18n::tr(StrId::FW_BOOT_FMT), name.c_str());
   } else {
-    prompt = Str::FW_BOOT_OTHER;
+    prompt = I18n::tr(StrId::FW_BOOT_OTHER);
   }
 
-  if (!ui.showConfirmDialog(sleepInput, Str::FW_SWITCH_ASK_TITLE, prompt.c_str(), "eenk")) {
+  if (!ui.showConfirmDialog(sleepInput, I18n::tr(StrId::FW_SWITCH_ASK_TITLE), prompt.c_str(), "eenk")) {
     restoreSleep();
     return;
   }
@@ -396,27 +396,27 @@ void SdFirmwareUpdate::switchToOtherSlot(IDisplay& display, IInput& input) {
   Serial.printf("[FW] Verifying and switching to %s (%s)\n", dest->label,
                 info.hasMeaningfulName() ? info.projectName : "other slot");
   if (!verifyPartitionIntegrity(dest)) {
-    ui.showMessage(Str::FW_SWITCH_FAILED_TITLE, Str::FW_CORRUPT_REFLASH);
+    ui.showMessage(I18n::tr(StrId::FW_SWITCH_FAILED_TITLE), I18n::tr(StrId::FW_CORRUPT_REFLASH));
     waitForDismiss(sleepInput, display);
     restoreSleep();
     return;
   }
   if (!ota_boot::switchTo(dest)) {
     Serial.println("[FW] ota_boot::switchTo failed");
-    ui.showMessage(Str::FW_SWITCH_FAILED_TITLE, Str::FW_OTA_SWITCH_ERROR);
+    ui.showMessage(I18n::tr(StrId::FW_SWITCH_FAILED_TITLE), I18n::tr(StrId::FW_OTA_SWITCH_ERROR));
     waitForDismiss(sleepInput, display);
     restoreSleep();
     return;
   }
 
-  ui.showMessage(Str::FW_SWITCHING_TITLE, Str::FW_RESTARTING);
+  ui.showMessage(I18n::tr(StrId::FW_SWITCHING_TITLE), I18n::tr(StrId::FW_RESTARTING));
   delay(800);
   ESP.restart();
 }
 
 void SdFirmwareUpdate::run(IDisplay& display, IInput& input, bool recoveryMode) {
   SystemUI ui(display);
-  const char* title = recoveryMode ? Str::FW_RECOVERY_TITLE : Str::FW_SD_UPDATE_TITLE;
+  const char* title = recoveryMode ? I18n::tr(StrId::FW_RECOVERY_TITLE) : I18n::tr(StrId::FW_SD_UPDATE_TITLE);
   // Route all input through the sleep-aware decorator so a power long-press
   // deep-sleeps even inside the blocking picker/confirm modals (which ignore
   // SLEEP). Recovery leaves via reboot or power-button sleep; a sleep followed
@@ -443,9 +443,9 @@ void SdFirmwareUpdate::run(IDisplay& display, IInput& input, bool recoveryMode) 
     scanForFirmware(paths);
     if (paths.empty() && !hasOtherSlot) {
       if (!StorageType::isMounted()) {
-        ui.showMessage(title, Str::FW_SD_NOT_MOUNTED);
+        ui.showMessage(title, I18n::tr(StrId::FW_SD_NOT_MOUNTED));
       } else {
-        ui.showMessage(title, Str::FW_NO_BIN_FOUND);
+        ui.showMessage(title, I18n::tr(StrId::FW_NO_BIN_FOUND));
       }
       waitForDismiss(sleepInput, display);
       if (!recoveryMode) {
@@ -471,8 +471,8 @@ void SdFirmwareUpdate::run(IDisplay& display, IInput& input, bool recoveryMode) 
 
     if (hasOtherSlot) {
       std::string switchLabel = I18n::format(
-          Str::FW_SWITCH_INSTANT_FMT,
-          otherSlot.hasMeaningfulName() ? otherSlot.projectName : Str::FW_OTHER_SLOT);
+          I18n::tr(StrId::FW_SWITCH_INSTANT_FMT),
+          otherSlot.hasMeaningfulName() ? otherSlot.projectName : I18n::tr(StrId::FW_OTHER_SLOT));
       labels.push_back(switchLabel);
     }
 
@@ -506,14 +506,14 @@ void SdFirmwareUpdate::run(IDisplay& display, IInput& input, bool recoveryMode) 
         ota_slot::OtaSlotInfo fileInfo;
         if (probeFirmwareFile(p, fileInfo) && otherSlot.matchesElfSha256(fileInfo)) {
           cached = true;
-          label += Str::FW_CACHED_SUFFIX;
+          label += I18n::tr(StrId::FW_CACHED_SUFFIX);
         }
       }
       isCached.push_back(cached);
       labels.push_back(label);
     }
 
-    const int sel = ui.showMenuModal(sleepInput, Str::FW_SELECT_TITLE, labels, 0, "eenk");
+    const int sel = ui.showMenuModal(sleepInput, I18n::tr(StrId::FW_SELECT_TITLE), labels, 0, "eenk");
     if (sel < 0 || sel >= static_cast<int>(labels.size())) {
       if (recoveryMode) continue;  // cannot escape recovery (mirrors CrossPoint)
       restoreSleep();
@@ -523,25 +523,25 @@ void SdFirmwareUpdate::run(IDisplay& display, IInput& input, bool recoveryMode) 
     if (hasOtherSlot && sel == 0) {
       const esp_partition_t* dest = esp_ota_get_next_update_partition(nullptr);
       std::string prompt = otherSlot.hasMeaningfulName()
-                               ? I18n::format(Str::FW_BOOT_FMT, otherSlot.projectName)
-                               : std::string(Str::FW_BOOT_OTHER);
-      if (!ui.showConfirmDialog(sleepInput, Str::FW_SWITCH_ASK_TITLE, prompt.c_str(), "eenk")) {
+                               ? I18n::format(I18n::tr(StrId::FW_BOOT_FMT), otherSlot.projectName)
+                               : std::string(I18n::tr(StrId::FW_BOOT_OTHER));
+      if (!ui.showConfirmDialog(sleepInput, I18n::tr(StrId::FW_SWITCH_ASK_TITLE), prompt.c_str(), "eenk")) {
         restoreSleep();
         return;
       }
       if (!dest || !verifyPartitionIntegrity(dest)) {
-        ui.showMessage(Str::FW_SWITCH_FAILED_TITLE, Str::FW_CORRUPT_SELECT_BIN);
+        ui.showMessage(I18n::tr(StrId::FW_SWITCH_FAILED_TITLE), I18n::tr(StrId::FW_CORRUPT_SELECT_BIN));
         waitForDismiss(sleepInput, display);
         restoreSleep();
         return;
       }
       if (!ota_boot::switchTo(dest)) {
-        ui.showMessage(Str::FW_SWITCH_FAILED_TITLE, Str::FW_OTA_SWITCH_ERROR);
+        ui.showMessage(I18n::tr(StrId::FW_SWITCH_FAILED_TITLE), I18n::tr(StrId::FW_OTA_SWITCH_ERROR));
         waitForDismiss(sleepInput, display);
         restoreSleep();
         return;
       }
-      ui.showMessage(Str::FW_SWITCHING_TITLE, Str::FW_RESTARTING);
+      ui.showMessage(I18n::tr(StrId::FW_SWITCHING_TITLE), I18n::tr(StrId::FW_RESTARTING));
       delay(800);
       ESP.restart();
     }
@@ -551,10 +551,10 @@ void SdFirmwareUpdate::run(IDisplay& display, IInput& input, bool recoveryMode) 
     const bool cachedHit = isCached[pathIdx];
 
     // ── VALIDATE ──────────────────────────────────────────────────────────
-    ui.showLoading(Str::FW_VALIDATING, 0.0f);
+    ui.showLoading(I18n::tr(StrId::FW_VALIDATING), 0.0f);
     std::string error;
     if (!validateFirmware(fwPath, error)) {
-      ui.showMessage(Str::FW_UPDATE_FAILED_TITLE, error.c_str());
+      ui.showMessage(I18n::tr(StrId::FW_UPDATE_FAILED_TITLE), error.c_str());
       waitForDismiss(sleepInput, display);
       if (recoveryMode) continue;
       restoreSleep();
@@ -568,19 +568,19 @@ void SdFirmwareUpdate::run(IDisplay& display, IInput& input, bool recoveryMode) 
     const esp_partition_t* cachedDest = cachedHit ? esp_ota_get_next_update_partition(nullptr) : nullptr;
     if (cachedHit && cachedDest && verifyPartitionIntegrity(cachedDest)) {
       std::string prompt(basenameOf(fwPath.c_str()));
-      prompt += Str::FW_ALREADY_CACHED;
-      if (!ui.showConfirmDialog(sleepInput, Str::FW_SWITCH_ASK_TITLE, prompt.c_str(), "eenk")) {
+      prompt += I18n::tr(StrId::FW_ALREADY_CACHED);
+      if (!ui.showConfirmDialog(sleepInput, I18n::tr(StrId::FW_SWITCH_ASK_TITLE), prompt.c_str(), "eenk")) {
         restoreSleep();
         return;
       }
       if (!ota_boot::switchTo(cachedDest)) {
-        ui.showMessage(Str::FW_SWITCH_FAILED_TITLE, Str::FW_OTA_SWITCH_ERROR);
+        ui.showMessage(I18n::tr(StrId::FW_SWITCH_FAILED_TITLE), I18n::tr(StrId::FW_OTA_SWITCH_ERROR));
         waitForDismiss(sleepInput, display);
         restoreSleep();
         return;
       }
       Serial.printf("[FW] Cache hit for %s: verified instant OTA switch to %s\n", fwPath.c_str(), cachedDest->label);
-      ui.showMessage(Str::FW_SWITCHING_TITLE, Str::FW_RESTARTING);
+      ui.showMessage(I18n::tr(StrId::FW_SWITCHING_TITLE), I18n::tr(StrId::FW_RESTARTING));
       delay(800);
       ESP.restart();
     } else if (cachedHit) {
@@ -589,8 +589,8 @@ void SdFirmwareUpdate::run(IDisplay& display, IInput& input, bool recoveryMode) 
 
     // ── CONFIRM ───────────────────────────────────────────────────────────
     std::string prompt(basenameOf(fwPath.c_str()));
-    prompt += Str::FW_DO_NOT_POWER_OFF;
-    if (!ui.showConfirmDialog(sleepInput, Str::FW_UPDATE_ASK_TITLE, prompt.c_str(), "eenk")) {
+    prompt += I18n::tr(StrId::FW_DO_NOT_POWER_OFF);
+    if (!ui.showConfirmDialog(sleepInput, I18n::tr(StrId::FW_UPDATE_ASK_TITLE), prompt.c_str(), "eenk")) {
       if (recoveryMode) continue;
       restoreSleep();
       return;
@@ -599,7 +599,7 @@ void SdFirmwareUpdate::run(IDisplay& display, IInput& input, bool recoveryMode) 
     // ── UPDATE ────────────────────────────────────────────────────────────
     Serial.printf("[FW] SD update: %s\n", fwPath.c_str());
     ProgressCtx pctx{&ui, 0};
-    ui.showLoading(Str::FW_UPDATING, 0.0f);
+    ui.showLoading(I18n::tr(StrId::FW_UPDATING), 0.0f);
     // Re-validate at flash time (TOCTOU): SD is removable, so don't trust the
     // pre-confirmation pass (mirrors CrossPoint's performUpdate comment).
     const auto result = firmware_flash::flashFromSdPath(fwPath.c_str(), onFlashProgress, &pctx);
@@ -607,9 +607,9 @@ void SdFirmwareUpdate::run(IDisplay& display, IInput& input, bool recoveryMode) 
       Serial.printf("[FW] flash failed: %s\n", firmware_flash::resultName(result));
       const char* msg = (result == firmware_flash::Result::BAD_CHIP ||
                          result == firmware_flash::Result::WRONG_BOARD)
-                            ? Str::FW_ERR_WRONG_DEVICE
-                            : Str::FW_ERR_WRITE;
-      ui.showMessage(Str::FW_UPDATE_FAILED_TITLE, msg);
+                            ? I18n::tr(StrId::FW_ERR_WRONG_DEVICE)
+                            : I18n::tr(StrId::FW_ERR_WRITE);
+      ui.showMessage(I18n::tr(StrId::FW_UPDATE_FAILED_TITLE), msg);
       waitForDismiss(sleepInput, display);
       if (recoveryMode) continue;
       restoreSleep();
@@ -618,7 +618,7 @@ void SdFirmwareUpdate::run(IDisplay& display, IInput& input, bool recoveryMode) 
 
     // ── SUCCESS ───────────────────────────────────────────────────────────
     Serial.println("[FW] SD firmware update complete, restarting");
-    ui.showMessage(Str::FW_UPDATE_COMPLETE_TITLE, Str::FW_RESTARTING);
+    ui.showMessage(I18n::tr(StrId::FW_UPDATE_COMPLETE_TITLE), I18n::tr(StrId::FW_RESTARTING));
     delay(1500);
     ESP.restart();
   }

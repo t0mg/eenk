@@ -257,19 +257,19 @@ void InkEngine::triggerCheckpoint(const std::string &checkpointTitle,
 
   if (!nonFatal) {
     SystemUI ui(_display);
-    ui.showMessage(Str::SAVE_FAILED_TITLE, Str::SAVE_FAILED_LOW_MEM_RESTART);
+    ui.showMessage(I18n::tr(StrId::SAVE_FAILED_TITLE), I18n::tr(StrId::SAVE_FAILED_LOW_MEM_RESTART));
   }
 }
 
 void InkEngine::handleRuntimeError(const char *errorMsg) {
   SystemUI ui(_display);
-  std::string msg = Str::STORY_ERROR_INTRO;
-  msg += (errorMsg && errorMsg[0]) ? errorMsg : Str::STORY_ERROR_UNKNOWN;
+  std::string msg = I18n::tr(StrId::STORY_ERROR_INTRO);
+  msg += (errorMsg && errorMsg[0]) ? errorMsg : I18n::tr(StrId::STORY_ERROR_UNKNOWN);
 
   bool hasCheckpoint = _saveManager.hasUnnamedCheckpoint() || _saveManager.hasNamedCheckpoints();
   if (hasCheckpoint) {
-    msg += Str::STORY_ERROR_ASK_REWIND;
-    bool rewind = ui.showConfirmDialog(_input, Str::STORY_ERROR_TITLE, msg.c_str());
+    msg += I18n::tr(StrId::STORY_ERROR_ASK_REWIND);
+    bool rewind = ui.showConfirmDialog(_input, I18n::tr(StrId::STORY_ERROR_TITLE), msg.c_str());
     if (rewind) {
       int cpIdx = _saveManager.getUnnamedCheckpointIndex();
       if (cpIdx < 0 && !_saveManager.getCheckpoints().empty()) {
@@ -283,8 +283,8 @@ void InkEngine::handleRuntimeError(const char *errorMsg) {
       }
     }
   } else {
-    msg += Str::STORY_ERROR_ASK_RESTART;
-    bool restart = ui.showConfirmDialog(_input, Str::STORY_ERROR_TITLE, msg.c_str());
+    msg += I18n::tr(StrId::STORY_ERROR_ASK_RESTART);
+    bool restart = ui.showConfirmDialog(_input, I18n::tr(StrId::STORY_ERROR_TITLE), msg.c_str());
     if (restart) {
       _saveManager.clearAll(_storage);
       _displayManager.clearHistory();

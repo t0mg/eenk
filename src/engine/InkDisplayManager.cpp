@@ -516,7 +516,7 @@ void InkDisplayManager::collectChoices(ink::runtime::runner &runner) {
 void InkDisplayManager::setupStoryEndedChoices() {
   clearChoices();
   _numChoices = 1;
-  _choiceText.push_back(Str::STORY_THE_END);
+  _choiceText.push_back(I18n::tr(StrId::STORY_THE_END));
 
   std::vector<TextBlock> wrapped;
   GfxRenderer *renderer = _display.getRenderer();

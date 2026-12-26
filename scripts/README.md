@@ -4,8 +4,8 @@ This directory contains various utility scripts used for development and firmwar
 
 ## Build Scripts
 
-### `build_version.py` / `build_lang.py`
-PlatformIO pre-build scripts. `build_version.py` injects `EENK_VERSION_STR` from `git describe`; `build_lang.py` selects the UI language (`EENK_LANG` env var or `custom_lang` in `platformio.ini`, default `en`) and defines `EENK_LANG_<CODE>`.
+### `build_version.py`
+PlatformIO pre-build script that injects `EENK_VERSION_STR` from `git describe`.
 
 ## Font Conversion Scripts
 

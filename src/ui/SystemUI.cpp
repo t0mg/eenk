@@ -81,7 +81,7 @@ void SystemUI::checkBatteryAndShutdown(class BatteryWidget &battery,
   if (battery.getPercentage() <= 2 && !battery.isCharging()) {
 #ifdef PLATFORM_ESP32
     SystemUI ui(display);
-    ui.showSleepCover(Str::BATTERY_DEPLETED);
+    ui.showSleepCover(I18n::tr(StrId::BATTERY_DEPLETED));
     // Give e-ink time to finish updating
     delay(500);
     HalInit::prepareForSleep();

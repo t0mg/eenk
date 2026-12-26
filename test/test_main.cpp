@@ -4970,6 +4970,10 @@ void test_i18n_helpers(void) {
   TEST_ASSERT_EQUAL_STRING("RÉGLAGES À L'ŒUVRE: ÇA DÉÇOIT ÿ ß ÷", s.c_str());
   TEST_ASSERT_EQUAL(len, s.size());
 
+  std::string empty;
+  I18n::toUpper(empty); // must not touch &s[0] of an empty string
+  TEST_ASSERT_TRUE(empty.empty());
+
   char buf[16] = "préc.";
   I18n::toUpper(buf);
   TEST_ASSERT_EQUAL_STRING("PRÉC.", buf);
@@ -4986,10 +4990,83 @@ void test_i18n_helpers(void) {
   TEST_ASSERT_EQUAL_STRING("] 7", f.c_str() + f.size() - 3);
 }
 
+// printf conversions of a format string, e.g. "%u.%u MB" -> {"%u", "%u"}.
+static std::vector<std::string> printfConversions(const char *s) {
+  std::vector<std::string> out;
+  for (const char *p = s; *p; ++p) {
+    if (*p != '%')
+      continue;
+    const char *start = p++;
+    while (*p && strchr("-+ #0123456789.lhjztL", *p))
+      ++p;
+    if (!*p)
+      break;
+    out.emplace_back(start, static_cast<size_t>(p - start + 1));
+  }
+  return out;
+}
+
+void test_i18n_tables(void) {
+  const size_t count = static_cast<size_t>(StrId::COUNT);
+  for (size_t l = 0; l < I18n::kLanguageCount; ++l) {
+    const auto lang = static_cast<I18n::Language>(l);
+    size_t missing = 0;
+    for (size_t i = 0; i < count; ++i) {
+      const auto id = static_cast<StrId>(i);
+      const char *en = I18n::translation(I18n::Language::EN, id);
+      TEST_ASSERT_NOT_NULL_MESSAGE(en, I18n::keyName(id)); // fallback is complete
+      const char *text = I18n::translation(lang, id);
+      if (!text) {
+        ++missing;
+        continue;
+      }
+      // Runtime lookup loses -Wformat checking: every translation must use the
+      // exact same printf conversions as English (any key, not only *_FMT).
+      std::string msg = std::string(I18n::languageCode(lang)) + ":" + I18n::keyName(id);
+      TEST_ASSERT_TRUE_MESSAGE(printfConversions(en) == printfConversions(text),
+                               msg.c_str());
+    }
+    if (missing > 0) {
+      std::string note = std::string(I18n::languageCode(lang)) + ": " +
+                         std::to_string(missing) + " key(s) fall back to English";
+      TEST_MESSAGE(note.c_str());
+    }
+  }
+
+  // Runtime switching, English fallback and invalid values.
+  I18n::setLanguage(I18n::Language::FR);
+  TEST_ASSERT_EQUAL_STRING("Retour", I18n::tr(StrId::BTN_BACK));
+  TEST_ASSERT_TRUE(I18n::getLanguage() == I18n::Language::FR);
+  I18n::setLanguage(static_cast<uint8_t>(200));
+  TEST_ASSERT_TRUE(I18n::getLanguage() == I18n::Language::EN);
+  TEST_ASSERT_EQUAL_STRING("Back", I18n::tr(StrId::BTN_BACK));
+  TEST_ASSERT_EQUAL_STRING("BTN_BACK", I18n::keyName(StrId::BTN_BACK));
+  TEST_ASSERT_EQUAL_STRING("Français", I18n::languageName(I18n::Language::FR));
+}
+
+void test_settings_view_fr_screenshot(void) {
+  TestDisplay display;
+  MockInput input;
+  BatteryMonitor battery;
+  BatteryWidget widget(display.renderer, battery);
+  AppSettings settings = AppSettings::defaults();
+  settings.language = static_cast<uint8_t>(I18n::Language::FR);
+
+  I18n::setLanguage(settings.language);
+  SettingsView view(display, input, widget, nullptr /*frontlight*/, settings);
+  view.run();
+  I18n::setLanguage(I18n::Language::EN); // keep the other goldens in English
+
+  saveBMP("test/golden/test_settings_view_fr.bmp", display.eink.getFrameBuffer(),
+          display.getWidth(), display.getHeight());
+  TEST_ASSERT_EQUAL(1, 1);
+}
+
 int main(int argc, char **argv) {
   UNITY_BEGIN();
   RUN_TEST(test_script_detector);
   RUN_TEST(test_i18n_helpers);
+  RUN_TEST(test_i18n_tables);
 #ifdef PLATFORM_NATIVE
   RUN_TEST(test_sd_font_catalogue);
   RUN_TEST(test_rich_text_parser);
@@ -4998,6 +5075,7 @@ int main(int argc, char **argv) {
   RUN_TEST(test_library_screenshot);
   RUN_TEST(test_library_with_epub);
   RUN_TEST(test_settings_view_screenshot);
+  RUN_TEST(test_settings_view_fr_screenshot);
   RUN_TEST(test_fonts_screenshot);
   RUN_TEST(test_external_fonts_screenshot);
   RUN_TEST(test_modal_dialog_screenshot);

@@ -158,7 +158,7 @@ void BatteryWidget::draw(int x, int y, bool inverted) {
 #endif
 
   if (isCharging) {
-    snprintf(label, sizeof(label), Str::BATTERY_CHARGING_FMT, pct);
+    snprintf(label, sizeof(label), I18n::tr(StrId::BATTERY_CHARGING_FMT), pct);
   } else {
     snprintf(label, sizeof(label), "%d%%", pct);
   }
