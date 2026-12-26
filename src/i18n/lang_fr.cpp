@@ -94,6 +94,8 @@ constexpr Entry kEntries[] = {
     {StrId::LIB_OPENING_BOOK, "Ouverture du livre..."},
     {StrId::LIB_RESUMING_STORY, "Reprise de l'histoire..."},
     {StrId::LIB_LOADING_STORY, "Chargement..."},
+    // Short on purpose: HeaderWidget truncates at ~300 px, keep the count.
+    {StrId::LIB_FULL_FMT, "Liste pleine (%d)"},
 
     // ── Erreurs de démarrage / chargement (main.cpp) ────────────────────────────
     {StrId::ERR_SYSTEM_TITLE, "Erreur système eenk"},

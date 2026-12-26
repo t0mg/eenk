@@ -90,6 +90,7 @@ constexpr Entry kEntries[] = {
     {StrId::LIB_OPENING_BOOK, "Opening book..."},
     {StrId::LIB_RESUMING_STORY, "Resuming story..."},
     {StrId::LIB_LOADING_STORY, "Loading story..."},
+    {StrId::LIB_FULL_FMT, "Library full (%d)"},
 
     // ── Boot / story loading errors (main.cpp) ──────────────────────────────────
     {StrId::ERR_SYSTEM_TITLE, "eenk System Error"},

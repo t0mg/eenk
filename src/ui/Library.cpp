@@ -17,7 +17,9 @@
 #include <SDCardManager.h>
 #include <cctype>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
+#include <new>
 
 #if defined(PLATFORM_ESP32) || defined(PLATFORM_NATIVE)
 #ifdef PLATFORM_ESP32
@@ -26,6 +28,7 @@
 #include <Arduino.h>
 #include <InputManager.h>
 #include <SPI.h>
+#include <esp_heap_caps.h>
 #include <esp_sleep.h>
 
 #else
@@ -43,7 +46,87 @@
 Library::Library(IDisplay &display, IInput &input, BatteryWidget &battery,
                  IFrontlight *frontlight, AppSettings &settings)
     : _display(display), _input(input), _battery(battery),
-      _frontlight(frontlight), _settings(settings) {}
+      _frontlight(frontlight), _settings(settings) {
+  allocateEntries();
+}
+
+Library::~Library() {
+  free(_entries); // StoryEntry is trivially destructible
+  _entries = nullptr;
+  _capacity = 0;
+}
+
+// ─── allocateEntries()
+// ─────────────────────────────────────────────────────────
+// The list size adapts to the reader: boards with PSRAM (ESP32-S3: X4 Pro,
+// X4 Classic, Sticky) get the full per-target cap in PSRAM; the ESP32-C3
+// (X3/X4, no PSRAM) gets as many entries as the internal heap allows while
+// keeping EENK_LIBRARY_HEAP_RESERVE free; the desktop build gets the cap.
+
+static Library::StoryEntry *library_alloc_entries(size_t n, bool psram) {
+  const size_t bytes = n * sizeof(Library::StoryEntry);
+  void *p = nullptr;
+#ifdef PLATFORM_ESP32
+  p = psram ? heap_caps_malloc(bytes, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT)
+            : heap_caps_malloc(bytes, MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
+#else
+  (void)psram;
+  p = malloc(bytes);
+#endif
+  return static_cast<Library::StoryEntry *>(p);
+}
+
+int Library::allocateEntries() {
+  free(_entries);
+  _entries = nullptr;
+  _capacity = 0;
+  const size_t entrySize = sizeof(StoryEntry);
+  size_t want = (size_t)MAX_STORIES_CAP;
+
+#ifdef PLATFORM_ESP32
+#ifdef BOARD_HAS_PSRAM
+  if (psramFound()) {
+    _entries = library_alloc_entries(want, true);
+    if (_entries) _capacity = (int)want;
+  }
+#endif
+  if (!_entries) {
+    const size_t largest =
+        heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
+    const size_t reserve = (size_t)EENK_LIBRARY_HEAP_RESERVE;
+    size_t fit = largest > reserve ? (largest - reserve) / entrySize : 0;
+    if (fit < want) want = fit;
+    if (want < (size_t)MIN_STORIES) want = MIN_STORIES; // try anyway
+    while (want > 0 && !_entries) {
+      _entries = library_alloc_entries(want, false);
+      if (_entries) {
+        _capacity = (int)want;
+      } else {
+        want = want > (size_t)MIN_STORIES ? want - want / 4 : want / 2;
+      }
+    }
+  }
+  Serial.printf("[Library] story list: %d entries (%u bytes each, cap %d, "
+                "largest free block %u)\n",
+                _capacity, (unsigned)entrySize, MAX_STORIES_CAP,
+                (unsigned)heap_caps_get_largest_free_block(
+                    MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT));
+#else
+  _entries = library_alloc_entries(want, false);
+  if (_entries) _capacity = (int)want;
+#endif
+
+  for (int i = 0; i < _capacity; i++) {
+    new (&_entries[i]) StoryEntry();
+  }
+  return _capacity;
+}
+
+void Library::clearEntries() {
+  for (int i = 0; i < _capacity; i++) {
+    _entries[i] = StoryEntry();
+  }
+}
 
 static uint32_t library_fnv1a_32(const char *str) {
   uint32_t hash = 2166136261u;
@@ -279,16 +362,16 @@ void Library::focusLoadedStory() {
 // ─── sortEntries()
 // ────────────────────────────────────────────────────────────
 
+static int library_compare_titles(const void *a, const void *b) {
+  return strcasecmp(static_cast<const Library::StoryEntry *>(a)->title,
+                    static_cast<const Library::StoryEntry *>(b)->title);
+}
+
 void Library::sortEntries() {
-  // Insertion sort — n ≤ MAX_STORIES (32), so this is fine.
-  for (int i = 1; i < _numEntries; i++) {
-    StoryEntry key = _entries[i];
-    int j = i - 1;
-    while (j >= 0 && strcasecmp(_entries[j].title, key.title) > 0) {
-      _entries[j + 1] = _entries[j];
-      j--;
-    }
-    _entries[j + 1] = key;
+  // qsort: the list can hold hundreds of entries on PSRAM boards.
+  if (_entries && _numEntries > 1) {
+    qsort(_entries, (size_t)_numEntries, sizeof(StoryEntry),
+          library_compare_titles);
   }
 }
 
@@ -297,9 +380,8 @@ void Library::sortEntries() {
 
 void Library::scanSD() {
   _numEntries = 0;
-  for (auto &e : _entries) {
-    e = {};
-  }
+  _listTruncated = false;
+  clearEntries();
 
   // Retrieve the currently-loaded story path from NVS so we can mark it.
   char currentPath[128] = {};
@@ -309,7 +391,7 @@ void Library::scanSD() {
   // ── ESP32: read recursively from SD card ─────────────────────────────────
   auto scanDirRecursive = [&](auto self, const char *dirPath,
                               int depth) -> void {
-    if (depth > 2 || _numEntries >= MAX_STORIES)
+    if (depth > 2 || _listTruncated)
       return;
 
     File dir = SD_FS.open(dirPath);
@@ -318,7 +400,9 @@ void Library::scanSD() {
 
     yield();
     File f = dir.openNextFile();
-    while (f && _numEntries < MAX_STORIES) {
+    while (f && !_listTruncated) {
+      // 3-4 SD operations per file: keep the task watchdog fed on big cards.
+      yield();
       String nameStr = f.name();
       const char *rawName = nameStr.c_str();
 
@@ -341,6 +425,11 @@ void Library::scanSD() {
         bool isBin = nameStr.endsWith(".bin") || nameStr.endsWith(".BIN");
         bool isEpub = nameStr.endsWith(".epub") || nameStr.endsWith(".EPUB");
         if (isBin || isEpub) {
+          if (_numEntries >= _capacity) {
+            // A story that does not fit: the list really is truncated.
+            _listTruncated = true;
+            break;
+          }
           StoryEntry &e = _entries[_numEntries];
 
           if (rawName[0] == '/') {
@@ -403,7 +492,7 @@ void Library::scanSD() {
   // ── Native: scan local stories/ directory recursively ────────────────────
   auto scanNativeDirRecursive = [&](auto self, const char *dirPath,
                                     int depth) -> void {
-    if (depth > 2 || _numEntries >= MAX_STORIES)
+    if (depth > 2 || _listTruncated)
       return;
 
     DIR *dp = opendir(dirPath);
@@ -411,7 +500,7 @@ void Library::scanSD() {
       return;
 
     struct dirent *ent;
-    while ((ent = readdir(dp)) != nullptr && _numEntries < MAX_STORIES) {
+    while ((ent = readdir(dp)) != nullptr && !_listTruncated) {
       const char *name = ent->d_name;
       if (strcmp(name, ".") == 0 || strcmp(name, "..") == 0 || name[0] == '.')
         continue;
@@ -446,6 +535,11 @@ void Library::scanSD() {
                     (ext[4] == 'b' || ext[4] == 'B'));
         }
         if (isBin || isEpub) {
+          if (_numEntries >= _capacity) {
+            // A story that does not fit: the list really is truncated.
+            _listTruncated = true;
+            break;
+          }
           StoryEntry &e = _entries[_numEntries];
           strncpy(e.path, fullPath, sizeof(e.path) - 1);
           e.sizeBytes = (uint32_t)st.st_size;
@@ -474,6 +568,22 @@ void Library::scanSD() {
 
   scanNativeDirRecursive(scanNativeDirRecursive, "stories", 0);
   scanNativeDirRecursive(scanNativeDirRecursive, "books", 0);
+#endif
+
+  finishScan();
+}
+
+// ─── finishScan()
+// ─────────────────────────────────────────────────────────────
+void Library::finishScan() {
+  // _listTruncated is set by the scan only when a story was found after the
+  // list was full (exactly _capacity stories is not "full"). The header then
+  // tells the user instead of silently hiding the remaining stories.
+#ifdef PLATFORM_ESP32
+  if (_listTruncated) {
+    Serial.printf("[Library] list full: %d stories shown, others skipped\n",
+                  _numEntries);
+  }
 #endif
 
   sortEntries();
@@ -728,7 +838,14 @@ void Library::render() {
 
   _display.clear();
   HeaderWidget header(_display, _battery);
-  header.render(nullptr, NeuStyle::FONT_HEADING);
+  char headerTitle[64]; // room for UTF-8 translations
+  const char *title = nullptr;
+  if (_listTruncated) {
+    snprintf(headerTitle, sizeof(headerTitle), I18n::tr(StrId::LIB_FULL_FMT),
+             _numEntries);
+    title = headerTitle;
+  }
+  header.render(title, NeuStyle::FONT_HEADING);
 
   if (_numEntries == 0) {
     renderEmpty();
