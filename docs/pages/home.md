@@ -61,29 +61,39 @@ Write interactive stories with the [**eenky** IDE](eenky/) (or any other text ed
   <div class="device-card">
     <div class="device-label">Xteink X3</div>
     <div class="device-img">
-      <model-viewer src="assets/glb/X3-En-Black.glb" alt="Xteink X3 3D Model" interaction-prompt="none" auto-rotate camera-controls shadow-intensity="1" touch-action="pan-y"></model-viewer>
+      <model-viewer src="assets/glb/X3-En-White.glb" alt="Xteink X3 3D Model" interaction-prompt="none" auto-rotate camera-controls shadow-intensity="1" touch-action="pan-y"></model-viewer>
     </div>
   </div>
   <div class="device-card">
     <div class="device-label">Xteink X4</div>
     <div class="device-img">
-      <model-viewer src="assets/glb/X4-En-White.glb" alt="Xteink X4 3D Model" interaction-prompt="none" auto-rotate camera-controls shadow-intensity="1" touch-action="pan-y"></model-viewer>
+      <model-viewer src="assets/glb/X4-En-Black.glb" alt="Xteink X4 3D Model" interaction-prompt="none" auto-rotate camera-controls shadow-intensity="1" touch-action="pan-y"></model-viewer>
+    </div>
+  </div>
+  <div class="device-card">
+    <div class="device-label">Xteink X4 Classic</div>
+    <div class="device-img">
+      <model-viewer src="assets/glb/X4Classic-En-White.glb" alt="Xteink X4 Classic 3D Model" interaction-prompt="none" auto-rotate camera-controls shadow-intensity="1" touch-action="pan-y"></model-viewer>
     </div>
   </div>
   <div class="device-card">
     <div class="device-label">Xteink X4 Pro</div>
     <div class="device-img">
-      <img src="assets/images/x4pro.png" alt="Xteink X4 Pro e-ink device">
+      <model-viewer src="assets/glb/X4Pro-En-Black.glb" alt="Xteink X4 Pro 3D Model" interaction-prompt="none" auto-rotate camera-controls shadow-intensity="1" touch-action="pan-y"></model-viewer>
     </div>
   </div>
 </div>
 
-| Device | MCU | Resolution | Notes |
-|--------|-----|------------|-------|
-| **X3** | ESP32-C3 | 792 × 528 | Original model, 4 chin buttons |
-| **X4** | ESP32-C3 | 800 × 480 | Narrower display and a real USB C port |
-| **X4 Classic** | ESP32-S3 | 800 × 480 | 8 MB PSRAM, physical buttons only (no touch or frontlight) |
-| **X4 Pro** | ESP32-S3 | 800 × 480 | Way more RAM, touchscreen, backlight |
+<div class="device-specs">
+
+| Device | MCU | Resolution | PSRAM | Touch | Backlight |
+|--------|-----|------------|:-----:|:-----:|:---------:|
+| **X3** | ESP32-C3 | 792 × 528 | — | — | — |
+| **X4** | ESP32-C3 | 800 × 480 | — | — | — |
+| **X4 Classic** | ESP32-S3 | 800 × 480 | ✓ | — | — |
+| **X4 Pro** | ESP32-S3 | 800 × 480 | ✓ | ✓ | ✓ |
+
+</div>
 
 ## Quick Start
 
