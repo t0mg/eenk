@@ -19,6 +19,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <functional>
+#include <type_traits>
 
 
 class BatteryWidget;
@@ -81,6 +82,11 @@ public:
     uint16_t thumbH = 0;
     char thumbPath[128] = {};    // EPUB cached thumbnail path
   };
+  // _entries is released with free() and sorted with qsort(): StoryEntry
+  // must stay plain data (no std::string or other owning members).
+  static_assert(std::is_trivially_copyable_v<StoryEntry> &&
+                    std::is_trivially_destructible_v<StoryEntry>,
+                "StoryEntry must stay trivially copyable and destructible");
 
 protected:
   static constexpr int MAX_STORIES_CAP = EENK_MAX_STORIES_CAP;

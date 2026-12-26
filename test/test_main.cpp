@@ -514,6 +514,8 @@ protected:
       e.sizeBytes = 100000 + i;
       e.hasMetadata = true;
     }
+    // Same rule as scanSD(): full only if a story did not fit.
+    _listTruncated = _fill > _capacity;
     finishScan();
   }
 
@@ -572,6 +574,42 @@ void test_library_full_screenshot(void) {
 
   saveBMP("test/golden/test_library_full.bmp", display.eink.getFrameBuffer(),
           display.getWidth(), display.getHeight());
+}
+
+void test_library_exact_capacity_not_full(void) {
+  TestDisplay display;
+  MockInput input;
+  BatteryMonitor battery;
+  BatteryWidget widget(display.renderer, battery);
+  AppSettings settings = AppSettings::defaults();
+
+  // Exactly as many stories as slots, none skipped: not "full".
+  TestLibraryProbe library(display, input, widget, nullptr, settings,
+                           EENK_MAX_STORIES_CAP);
+  library.run();
+  TEST_ASSERT_EQUAL(library.capacity(), library.count());
+  TEST_ASSERT_FALSE(library.truncated());
+}
+
+void test_library_full_fr_screenshot(void) {
+  TestDisplay display;
+  MockInput input;
+  BatteryMonitor battery;
+  BatteryWidget widget(display.renderer, battery);
+  AppSettings settings = AppSettings::defaults();
+
+  // French header must keep the count visible (HeaderWidget truncation).
+  I18n::setLanguage(I18n::Language::FR);
+  {
+    TestLibraryProbe library(display, input, widget, nullptr, settings,
+                             EENK_MAX_STORIES_CAP + 1);
+    library.run();
+    TEST_ASSERT_TRUE(library.truncated());
+    saveBMP("test/golden/test_library_full_fr.bmp",
+            display.eink.getFrameBuffer(), display.getWidth(),
+            display.getHeight());
+  }
+  I18n::setLanguage(I18n::Language::EN);
 }
 
 class TestLibraryWithEpub : public Library {
@@ -5169,6 +5207,8 @@ int main(int argc, char **argv) {
   RUN_TEST(test_library_capacity);
   RUN_TEST(test_library_sort_case_insensitive);
   RUN_TEST(test_library_full_screenshot);
+  RUN_TEST(test_library_exact_capacity_not_full);
+  RUN_TEST(test_library_full_fr_screenshot);
   RUN_TEST(test_settings_view_screenshot);
   RUN_TEST(test_settings_view_fr_screenshot);
   RUN_TEST(test_fonts_screenshot);

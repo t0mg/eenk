@@ -391,7 +391,7 @@ void Library::scanSD() {
   // ── ESP32: read recursively from SD card ─────────────────────────────────
   auto scanDirRecursive = [&](auto self, const char *dirPath,
                               int depth) -> void {
-    if (depth > 2 || _numEntries >= _capacity)
+    if (depth > 2 || _listTruncated)
       return;
 
     File dir = SD_FS.open(dirPath);
@@ -400,7 +400,9 @@ void Library::scanSD() {
 
     yield();
     File f = dir.openNextFile();
-    while (f && _numEntries < _capacity) {
+    while (f && !_listTruncated) {
+      // 3-4 SD operations per file: keep the task watchdog fed on big cards.
+      yield();
       String nameStr = f.name();
       const char *rawName = nameStr.c_str();
 
@@ -423,6 +425,11 @@ void Library::scanSD() {
         bool isBin = nameStr.endsWith(".bin") || nameStr.endsWith(".BIN");
         bool isEpub = nameStr.endsWith(".epub") || nameStr.endsWith(".EPUB");
         if (isBin || isEpub) {
+          if (_numEntries >= _capacity) {
+            // A story that does not fit: the list really is truncated.
+            _listTruncated = true;
+            break;
+          }
           StoryEntry &e = _entries[_numEntries];
 
           if (rawName[0] == '/') {
@@ -485,7 +492,7 @@ void Library::scanSD() {
   // ── Native: scan local stories/ directory recursively ────────────────────
   auto scanNativeDirRecursive = [&](auto self, const char *dirPath,
                                     int depth) -> void {
-    if (depth > 2 || _numEntries >= _capacity)
+    if (depth > 2 || _listTruncated)
       return;
 
     DIR *dp = opendir(dirPath);
@@ -493,7 +500,7 @@ void Library::scanSD() {
       return;
 
     struct dirent *ent;
-    while ((ent = readdir(dp)) != nullptr && _numEntries < _capacity) {
+    while ((ent = readdir(dp)) != nullptr && !_listTruncated) {
       const char *name = ent->d_name;
       if (strcmp(name, ".") == 0 || strcmp(name, "..") == 0 || name[0] == '.')
         continue;
@@ -528,6 +535,11 @@ void Library::scanSD() {
                     (ext[4] == 'b' || ext[4] == 'B'));
         }
         if (isBin || isEpub) {
+          if (_numEntries >= _capacity) {
+            // A story that does not fit: the list really is truncated.
+            _listTruncated = true;
+            break;
+          }
           StoryEntry &e = _entries[_numEntries];
           strncpy(e.path, fullPath, sizeof(e.path) - 1);
           e.sizeBytes = (uint32_t)st.st_size;
@@ -564,9 +576,9 @@ void Library::scanSD() {
 // ─── finishScan()
 // ─────────────────────────────────────────────────────────────
 void Library::finishScan() {
-  // The scan stops when the list is full: tell the user instead of silently
-  // hiding the remaining stories.
-  _listTruncated = (_capacity > 0 && _numEntries >= _capacity);
+  // _listTruncated is set by the scan only when a story was found after the
+  // list was full (exactly _capacity stories is not "full"). The header then
+  // tells the user instead of silently hiding the remaining stories.
 #ifdef PLATFORM_ESP32
   if (_listTruncated) {
     Serial.printf("[Library] list full: %d stories shown, others skipped\n",
@@ -826,10 +838,10 @@ void Library::render() {
 
   _display.clear();
   HeaderWidget header(_display, _battery);
-  char headerTitle[32];
+  char headerTitle[64]; // room for UTF-8 translations
   const char *title = nullptr;
   if (_listTruncated) {
-    snprintf(headerTitle, sizeof(headerTitle), "Library full (%d)",
+    snprintf(headerTitle, sizeof(headerTitle), I18n::tr(StrId::LIB_FULL_FMT),
              _numEntries);
     title = headerTitle;
   }

@@ -84,6 +84,7 @@
   X(LIB_OPENING_BOOK) \
   X(LIB_RESUMING_STORY) \
   X(LIB_LOADING_STORY) \
+  X(LIB_FULL_FMT) \
   /* Boot / story loading errors (main.cpp) */ \
   X(ERR_SYSTEM_TITLE) \
   X(ERR_SD_TITLE) \
