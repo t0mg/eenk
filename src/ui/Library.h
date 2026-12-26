@@ -19,15 +19,31 @@
 #include <cstddef>
 #include <cstdint>
 #include <functional>
+#include <type_traits>
 
 
 class BatteryWidget;
+
+// Upper bound of the story list, per target (set in platformio.ini).
+// The real capacity is chosen at runtime from the free heap (see
+// Library::allocateEntries), never above this cap and never below
+// Library::MIN_STORIES unless memory is really exhausted.
+#ifndef EENK_MAX_STORIES_CAP
+#define EENK_MAX_STORIES_CAP 32
+#endif
+// Internal heap kept free for rendering, thumbnails and the serial server
+// while the library is open (only used when the list cannot go to PSRAM).
+#ifndef EENK_LIBRARY_HEAP_RESERVE
+#define EENK_LIBRARY_HEAP_RESERVE (64 * 1024)
+#endif
 
 class Library {
 public:
   Library(IDisplay &display, IInput &input, BatteryWidget &battery,
           IFrontlight *frontlight, AppSettings &settings);
-  virtual ~Library() = default;
+  virtual ~Library();
+  Library(const Library &) = delete;
+  Library &operator=(const Library &) = delete;
 
   // Run the story library loop. Blocks until the user selects a game
   // (which sets BootManager and reboots) or presses RIGHT/BACK to go to
@@ -45,6 +61,9 @@ protected:
   IFrontlight *_frontlight;
   AppSettings &_settings;
 
+public:
+  // Plain data, public so file-local helpers (allocation, qsort comparator)
+  // can name it.
   struct StoryEntry {
     char path[128] = {};         // "/eenk/filename.bin" or "/books/book.epub"
     char title[64] = {};         // From metadata or derived from filename
@@ -63,8 +82,15 @@ protected:
     uint16_t thumbH = 0;
     char thumbPath[128] = {};    // EPUB cached thumbnail path
   };
+  // _entries is released with free() and sorted with qsort(): StoryEntry
+  // must stay plain data (no std::string or other owning members).
+  static_assert(std::is_trivially_copyable_v<StoryEntry> &&
+                    std::is_trivially_destructible_v<StoryEntry>,
+                "StoryEntry must stay trivially copyable and destructible");
 
-  static constexpr int MAX_STORIES = 32;
+protected:
+  static constexpr int MAX_STORIES_CAP = EENK_MAX_STORIES_CAP;
+  static constexpr int MIN_STORIES = 32;
   static constexpr int ITEM_H = 172; // px per story list entry
   // floor((800 - HeaderWidget::HEIGHT - FooterWidget::HEIGHT) / ITEM_H)
   static constexpr int VISIBLE_ITEMS = 4;
@@ -83,7 +109,9 @@ protected:
   static constexpr int FONT_BOLD   = NeuStyle::FONT_BODY_BOLD; // 11
   static constexpr int FONT_SMALL  = NeuStyle::FONT_SMALL;     // 13
 
-  StoryEntry _entries[MAX_STORIES];
+  StoryEntry *_entries = nullptr; // _capacity entries, heap or PSRAM
+  int _capacity = 0;               // chosen at runtime, <= MAX_STORIES_CAP
+  bool _listTruncated = false;     // scan stopped because the list was full
   int _numEntries = 0;
   int _selectedIndex = 0;
   int _scrollOffset = 0;
@@ -101,9 +129,20 @@ protected:
   // view.
   void focusLoadedStory();
 
-  // Sort _entries[0.._numEntries) alphabetically by title (insertion sort —
-  // n≤32).
+  // Allocate _entries with the largest capacity the free memory allows
+  // (PSRAM first when the board has it), between MIN_STORIES and
+  // MAX_STORIES_CAP. Returns the capacity.
+  int allocateEntries();
+
+  // Reset every slot of _entries to an empty StoryEntry.
+  void clearEntries();
+
+  // Sort _entries[0.._numEntries) alphabetically by title (qsort).
   void sortEntries();
+
+  // End of a scan: flag a full list (shown in the header), sort, focus the
+  // loaded story. Called by scanSD(); test subclasses call it too.
+  void finishScan();
 
   // Derive a human-readable title from a raw filename: strip ".bin", replace
   // underscores and hyphens with spaces, capitalise first letter.
