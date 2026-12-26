@@ -12,7 +12,7 @@ public:
   void showMessage(const char *title, const char *message);
   void showLoading(const char *title, float progress);
   // Displays a full-screen sleeping cover.
-  void showSleepCover(const char *msg = "Sleeping...", const char *title = nullptr);
+  void showSleepCover(const char *msg = nullptr, const char *title = nullptr);
   bool showConfirmDialog(IInput &input, const char *title, const char *message,
                          const char *headerTitle = "", int minWidth = 0,
                          int minHeight = 0, bool drawHalftone = true);

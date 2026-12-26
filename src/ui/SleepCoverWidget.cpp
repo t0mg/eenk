@@ -1,4 +1,5 @@
 #include "SleepCoverWidget.h"
+#include "../i18n/I18n.h"
 #include <GfxRenderer.h>
 #include <cstdio>
 #include <cstring>
@@ -63,7 +64,7 @@ void SleepCoverWidget::show(IDisplay &display, const char *msg,
 
     if (!drewCover) {
       const char *headerTitle = (title && title[0] != '\0') ? title : "eenk";
-      const char *bodyMsg = (msg && msg[0] != '\0') ? msg : "Sleeping...";
+      const char *bodyMsg = (msg && msg[0] != '\0') ? msg : I18n::tr(StrId::SLEEPING);
       LoadingWidget::showMessage(display, headerTitle, bodyMsg, true);
     }
 #endif

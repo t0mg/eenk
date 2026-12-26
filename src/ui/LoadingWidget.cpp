@@ -1,4 +1,5 @@
 #include "LoadingWidget.h"
+#include "../i18n/I18n.h"
 #include "NeuStyle.h"
 #include <GfxRenderer.h>
 #include <algorithm>
@@ -41,8 +42,7 @@ void LoadingWidget::show(IDisplay &display, int barX, int barY, int barWidth,
     int fontId = NeuStyle::FONT_HEADING;
     int textY = barY + (barHeight - renderer->getLineHeight(fontId)) / 2;
     std::string upperTitle(title ? title : "");
-    for (auto &c : upperTitle)
-      c = toupper(c);
+    I18n::toUpper(upperTitle);
     renderer->drawCenteredText(fontId, textY, upperTitle.c_str(),
                                false); // False = white text
 
@@ -123,8 +123,7 @@ void LoadingWidget::showMessage(IDisplay &display, const char *title,
       int titleTextY =
           contentY + (titleBarH - NeuStyle::BORDER_W - headingLineH) / 2;
       std::string upperTitle(title);
-      for (auto &c : upperTitle)
-        c = toupper(c);
+      I18n::toUpper(upperTitle);
       renderer->drawCenteredText(fontHeading, titleTextY, upperTitle.c_str(),
                                  false);
       contentY += titleBarH - NeuStyle::BORDER_W;

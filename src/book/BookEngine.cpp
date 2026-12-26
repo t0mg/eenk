@@ -1,4 +1,5 @@
 #include "book/BookEngine.h"
+#include "../i18n/I18n.h"
 #include "render/PageRenderer.h"
 #include "ui/SystemUI.h"
 #include "ui/HeaderWidget.h"
@@ -646,7 +647,7 @@ void BookEngine::showLoadingIndicator() {
         int fontId = NeuStyle::FONT_BODY;
         int lineH = renderer->getLineHeight(fontId);
         int y = (_display.getHeight() - lineH) / 2;
-        renderer->drawCenteredText(fontId, y, "Loading...");
+        renderer->drawCenteredText(fontId, y, I18n::tr(StrId::LOADING));
     }
     _display.present();
 }
@@ -1042,16 +1043,16 @@ void BookEngine::getChapterHeaderString(char* out, size_t outLen) const {
     // Fallback if no chapter title in TOC
     if (chapterTitle[0] == '\0') {
         if (_spineCount > 0) {
-            snprintf(chapterTitle, sizeof(chapterTitle), "Chapter %u", _currentSpine + 1);
+            snprintf(chapterTitle, sizeof(chapterTitle), I18n::tr(StrId::BOOK_CHAPTER_FMT), _currentSpine + 1);
         } else {
-            snprintf(chapterTitle, sizeof(chapterTitle), "Book");
+            snprintf(chapterTitle, sizeof(chapterTitle), "%s", I18n::tr(StrId::BOOK_FALLBACK_TITLE));
         }
     }
 
     char suffix[48] = {0};
     int pct = getProgressPercentage();
     if (_totalPagesInChapter > 0) {
-        snprintf(suffix, sizeof(suffix), " - p. %u/%u (%d%%)", 
+        snprintf(suffix, sizeof(suffix), I18n::tr(StrId::BOOK_PAGE_SUFFIX_FMT),
                  (unsigned int)(_currentPage + 1), (unsigned int)_totalPagesInChapter, pct);
     } else {
         snprintf(suffix, sizeof(suffix), " - %d%%", pct);
@@ -1063,14 +1064,14 @@ void BookEngine::getChapterHeaderString(char* out, size_t outLen) const {
     if (r && maxW > 100) {
         int fontHeading = NeuStyle::FONT_HEADING;
         std::string upperSuffix(suffix);
-        for (auto &c : upperSuffix) c = toupper(c);
+        I18n::toUpper(upperSuffix);
         int suffixW = r->getTextWidth(fontHeading, upperSuffix.c_str());
         int dotsW = r->getTextWidth(fontHeading, "...");
         int targetW = maxW - suffixW - dotsW;
         if (targetW < 0) targetW = 0;
 
         std::string upperTitle(chapterTitle);
-        for (auto &c : upperTitle) c = toupper(c);
+        I18n::toUpper(upperTitle);
 
         if (r->getTextWidth(fontHeading, upperTitle.c_str()) > (maxW - suffixW)) {
             size_t len = strlen(chapterTitle);
@@ -1094,14 +1095,14 @@ void BookEngine::getChapterHeaderString(char* out, size_t outLen) const {
 
 void BookEngine::showReaderMenu() {
     std::vector<std::string> options;
-    options.push_back("Table of Contents");
-    options.push_back("Exit to Library");
-    options.push_back("Resume");
+    options.push_back(I18n::tr(StrId::BOOK_TOC));
+    options.push_back(I18n::tr(StrId::BOOK_EXIT_TO_LIBRARY));
+    options.push_back(I18n::tr(StrId::BOOK_RESUME));
 
     char headerBuf[128] = {0};
     getChapterHeaderString(headerBuf, sizeof(headerBuf));
 
-    int choice = MenuModalWidget::show(_display, _input, _batteryWidget, "Book Menu",
+    int choice = MenuModalWidget::show(_display, _input, _batteryWidget, I18n::tr(StrId::BOOK_MENU_TITLE),
                                        options, 0, headerBuf, 0, 0, true, nullptr, nullptr, 3);
     if (choice == 0) {
         showTableOfContents();
@@ -1163,7 +1164,9 @@ void BookEngine::showTableOfContents() {
                     for (uint8_t d = 0; d < item.depth && d < 6; d++) {
                         label += "  ";
                     }
-                    label += (titleBuf[0] != '\0') ? titleBuf : "Untitled";
+                    // Untitled entries are cached as bare indentation and
+                    // labelled below, in the language active at display time.
+                    label += titleBuf;
                     tocItems.push_back(label);
                     spineIndices.push_back(item.spineIndex);
                 }
@@ -1182,11 +1185,16 @@ void BookEngine::showTableOfContents() {
         }
     }
 
+    for (auto &item : tocItems) {
+        if (item.find_first_not_of(' ') == std::string::npos)
+            item += I18n::tr(StrId::BOOK_UNTITLED);
+    }
+
     // Fallback if no TOC entries found
     if (tocItems.empty()) {
         for (uint16_t s = 0; s < _spineCount; s++) {
             char label[64];
-            snprintf(label, sizeof(label), "Chapter %u", s + 1);
+            snprintf(label, sizeof(label), I18n::tr(StrId::BOOK_CHAPTER_FMT), s + 1);
             tocItems.push_back(label);
             spineIndices.push_back(s);
         }
@@ -1233,7 +1241,7 @@ void BookEngine::showTableOfContents() {
     }
 
     int chosen = MenuModalWidget::show(
-        _display, _input, _batteryWidget, "Table of Contents",
+        _display, _input, _batteryWidget, I18n::tr(StrId::BOOK_TOC),
         tocItems, initialSelection, headerBuf, 0, 0, true, nullptr, nullptr,
         maxItems,
         itemMinH
@@ -1251,8 +1259,8 @@ void BookEngine::showTableOfContents() {
 bool BookEngine::showConfirmExit() {
     char progressStr[32];
     snprintf(progressStr, sizeof(progressStr), "%d%%", getProgressPercentage());
-    return ModalDialogWidget::show(_display, _input, _batteryWidget, "Exit Reader",
-                                   "Do you want to exit to the menu?", progressStr);
+    return ModalDialogWidget::show(_display, _input, _batteryWidget, I18n::tr(StrId::BOOK_EXIT_TITLE),
+                                   I18n::tr(StrId::BOOK_EXIT_MSG), progressStr);
 }
 
 void BookEngine::saveProgress() {
@@ -1345,10 +1353,10 @@ void BookEngine::loadProgress() {
 }
 
 void BookEngine::exitToMenu() {
-    LoadingWidget::show(_display, "Saving Progress...", 1.0f);
+    LoadingWidget::show(_display, I18n::tr(StrId::SAVING_PROGRESS), 1.0f);
     delay(100);
     saveProgress();
-    LoadingWidget::show(_display, "Loading...", 1.0f);
+    LoadingWidget::show(_display, I18n::tr(StrId::LOADING), 1.0f);
     BootManager::setBootMode(BootMode::MENU);
     delay(500);
     BootManager::reboot();

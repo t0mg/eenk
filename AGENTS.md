@@ -133,6 +133,12 @@ src/
 │   ├── SdFirmwareUpdate.cpp/.h # Blocking eenk UI flow for SD firmware updates
 │   ├── compat/HalStorage.h     # Minimal HalStorage shim over SD_FS (SD / SD_MMC)
 │   └── LICENSE                 # CrossPoint Reader MIT license notice
+├── i18n/
+│   ├── I18n.cpp/.h           # Runtime UI language selection (tr, setLanguage), format & UTF-8 uppercase helpers
+│   ├── StringIds.h           # X-macro list of every UI string id (enum class StrId)
+│   ├── I18nTables.h          # constexpr table builder shared by the language files
+│   ├── lang_en.cpp           # English UI strings (complete; fallback for every language)
+│   └── lang_fr.cpp           # French UI strings
 ├── hal/
 │   ├── IDisplay.h            # Display hardware abstraction interface
 │   ├── IFrontlight.h         # Frontlight hardware abstraction interface
@@ -379,6 +385,13 @@ After making firmware changes in eenk:
      ```
 4. If `inkcpp` was modified, update and commit the submodule pointer in both `eenk` and `eenky`.
 5. Trigger GitHub Actions packaging workflow only **after** the submodule pointer in `eenky` has been pushed.
+
+### UI Strings & Localization
+
+- Never hard-code user-visible text: add the key to `EENK_I18N_KEYS` in `src/i18n/StringIds.h` and its English text to `lang_en.cpp` (a compile-time check requires English to be complete), then use `I18n::tr(StrId::KEY)`. Other languages may lag behind: missing keys fall back to English, but please add translations when you can.
+- Use `I18n::format()` for strings with parameters; every translation must keep the English `%` conversions (enforced by `test_i18n_tables`).
+- The language is chosen at runtime (`AppSettings::language`, Options → Language), so never cache `I18n::tr()` results in statics, default arguments or files.
+- Uppercase UI text with `I18n::toUpper()` (UTF-8 aware), never byte-wise `toupper()`.
 
 ### Platform Macros
 

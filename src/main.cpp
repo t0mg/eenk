@@ -14,6 +14,7 @@
 // ════════════════════════════════════════════════════════════════════════════
 
 #include "book/BookEngine.h"
+#include "i18n/I18n.h"
 #include "engine/InkEngine.h"
 #include "hal/sdl/SDLDisplay.h"
 #include "hal/sdl/SDLInput.h"
@@ -36,6 +37,14 @@ int main(int argc, char *argv[]) {
       if (strcasecmp(argv[i + 1], "x3") == 0) {
         winW = SDLDisplay::X3_WIN_W;
         winH = SDLDisplay::X3_WIN_H;
+      }
+      i++;
+    } else if (strcmp(argv[i], "--lang") == 0 && i + 1 < argc) {
+      // UI language for the simulator (native settings are not persisted).
+      for (size_t l = 0; l < I18n::kLanguageCount; ++l) {
+        const auto lang = static_cast<I18n::Language>(l);
+        if (strcasecmp(argv[i + 1], I18n::languageCode(lang)) == 0)
+          I18n::setLanguage(lang);
       }
       i++;
     } else if (argv[i][0] != '-') {
@@ -111,6 +120,7 @@ int main(int argc, char *argv[]) {
 
 #include "book/BookEngine.h"
 #include "engine/InkEngine.h"
+#include "i18n/I18n.h"
 
 #include "HalInit.h"
 #include "HalTypes.h"
@@ -202,6 +212,9 @@ void setup() {
   // ── Initialise NVS (must be first — BootManager and AppSettings both use it)
   BootManager::init();
 
+  // ── UI language, before any screen is drawn (Recovery Mode included)
+  I18n::setLanguage(AppSettings::load().language);
+
   // ── Early check for updater mode ──
   HalInit::earlyBootCheck();
 
@@ -264,8 +277,7 @@ void setup() {
     serialServer.onConnect = [&]() {
       if (input)
         input->setAutoSleepTimeout(0); // Disable autosleep during USB sync
-      systemUI->showMessage("USB Connected",
-                            "Please do not unplug or power off.");
+      systemUI->showMessage(I18n::tr(StrId::USB_CONNECTED), I18n::tr(StrId::USB_DO_NOT_UNPLUG));
     };
 
 #ifdef PLATFORM_ESP32
@@ -316,7 +328,7 @@ void setup() {
     StorageType sdMount;
     if (!sdMount.begin()) {
       Serial.println("[SD] SD mount failed for book reader.");
-      systemUI->showMessage("SD ERROR", "Failed to mount SD card.\n\nPress BACK to return to menu.");
+      systemUI->showMessage(I18n::tr(StrId::ERR_SD_TITLE), I18n::tr(StrId::ERR_SD_MOUNT_BACK));
       while (true) {
         ButtonEvent ev = input->pollInput();
         if (ev == ButtonEvent::BACK || ev == ButtonEvent::CONFIRM || ev == ButtonEvent::QUIT) {
@@ -330,7 +342,7 @@ void setup() {
 
     char bookPath[128] = {0};
     if (!BootManager::getStoryPath(bookPath, sizeof(bookPath)) || bookPath[0] == '\0') {
-      systemUI->showMessage("BOOK ERROR", "No book selected.\n\nPress BACK to return to menu.");
+      systemUI->showMessage(I18n::tr(StrId::ERR_BOOK_TITLE), I18n::tr(StrId::ERR_NO_BOOK_BACK));
       while (true) {
         ButtonEvent ev = input->pollInput();
         if (ev == ButtonEvent::BACK || ev == ButtonEvent::CONFIRM || ev == ButtonEvent::QUIT) {
@@ -348,7 +360,7 @@ void setup() {
     bookEngine->applySettings(settings);
 
     if (!bookEngine->loadBook(bookPath)) {
-      systemUI->showMessage("BOOK ERROR", "Failed to open book.\n\nPress BACK to return to menu.");
+      systemUI->showMessage(I18n::tr(StrId::ERR_BOOK_TITLE), I18n::tr(StrId::ERR_OPEN_BOOK_BACK));
       while (true) {
         ButtonEvent ev = input->pollInput();
         if (ev == ButtonEvent::BACK || ev == ButtonEvent::CONFIRM || ev == ButtonEvent::QUIT) {
@@ -373,7 +385,7 @@ void setup() {
 
     return; // setup() done, loop() will run bookEngine
 #else
-    systemUI->showMessage("SD ERROR", "SD card not supported on this build.");
+    systemUI->showMessage(I18n::tr(StrId::ERR_SD_TITLE), I18n::tr(StrId::ERR_SD_UNSUPPORTED));
     while (true) { delay(100); }
 #endif
   }
@@ -410,10 +422,10 @@ void setup() {
         StoryMetadata::getSavePath(savedPath, saveBuf, sizeof(saveBuf));
         saveFilePath = String(saveBuf);
       } else {
-        errorMessage = String("Selected story not found: ") + savedPath;
+        errorMessage = I18n::format(I18n::tr(StrId::ERR_STORY_NOT_FOUND_FMT), savedPath).c_str();
       }
     } else {
-      errorMessage = "No story selected. Please return to the menu.";
+      errorMessage = I18n::tr(StrId::ERR_NO_STORY_SELECTED);
     }
 
     if (sdStoryPath != nullptr) {
@@ -427,7 +439,7 @@ void setup() {
       }
 
       if (storySize == 0) {
-        errorMessage = "Failed to read story file or file is empty.";
+        errorMessage = I18n::tr(StrId::ERR_STORY_READ);
       } else {
 #if HAS_FLASH_CACHE
         // Try the flash cache path first (zero-copy mmap for large stories)
@@ -438,9 +450,8 @@ void setup() {
         if (flashCache->findPartition()) {
           const size_t maxStoryBytes = flashCache->getPartitionSize();
           if (storySize > maxStoryBytes) {
-            char sizeMsg[128];
-            snprintf(sizeMsg, sizeof(sizeMsg),
-                     "Story is too large! Max supported size is %.2f MB.",
+            char sizeMsg[160];
+            snprintf(sizeMsg, sizeof(sizeMsg), I18n::tr(StrId::ERR_STORY_TOO_LARGE_FMT),
                      maxStoryBytes / (1024.0f * 1024.0f));
             errorMessage = sizeMsg;
           } else {
@@ -454,7 +465,7 @@ void setup() {
                 if (currentPercent != lastPercent) {
                   lastPercent = currentPercent;
                   SystemUI *sys = (SystemUI *)ctx;
-                  sys->showLoading("Loading story...", p);
+                  sys->showLoading(I18n::tr(StrId::LIB_LOADING_STORY), p);
                   Serial.printf("[FlashCache] Loading: %d%%\n", currentPercent);
                 }
               },
@@ -479,12 +490,11 @@ void setup() {
                             mappedPtr ? mappedPtr[1] : 0,
                             mappedPtr ? mappedPtr[2] : 0,
                             mappedPtr ? mappedPtr[3] : 0);
-              errorMessage =
-                  "Story could not be read (missing or invalid metadata).";
+              errorMessage = I18n::tr(StrId::ERR_STORY_INVALID);
               storyLoaded = false;
             }
           } else {
-            errorMessage = "Failed to stream story to flash";
+            errorMessage = I18n::tr(StrId::ERR_STORY_STREAM);
           }
           }
         } else {
@@ -506,14 +516,13 @@ void setup() {
             // DO NOT free heapPtr: InkEngine uses it in-place (same as the
             // HAS_FLASH_CACHE=0 path below).
           } else {
-            errorMessage =
-                "Cache partition missing and story too large for heap.";
+            errorMessage = I18n::tr(StrId::ERR_STORY_NO_CACHE);
             storyLoaded = false;
           }
         }
 #else
         if (storySize > 8388608) { // 8MB PSRAM safety limit
-          errorMessage = "Story is too large! Max supported size is 8.0MB.";
+          errorMessage = I18n::format(I18n::tr(StrId::ERR_STORY_TOO_LARGE_FMT), 8.0).c_str();
         } else {
         std::size_t mappedSize = 0;
         const unsigned char *mappedPtr =
@@ -530,7 +539,7 @@ void setup() {
           // DO NOT free mappedPtr here! InkEngine uses it in-place and relies
           // on it persisting.
         } else {
-          errorMessage = "Story could not be read or invalid metadata.";
+          errorMessage = I18n::tr(StrId::ERR_STORY_INVALID);
           storyLoaded = false;
         }
         }
@@ -541,21 +550,21 @@ void setup() {
         }
       }
     } else {
-      errorMessage = "No .bin stories found in /stories/ folder";
+      errorMessage = I18n::tr(StrId::ERR_NO_BIN_STORIES);
     }
   } else {
-    errorMessage = "No SD card detected or mount failed";
+    errorMessage = I18n::tr(StrId::ERR_NO_SD);
   }
 #endif
 
   if (!storyLoaded) {
     if (errorMessage.length() == 0) {
-      errorMessage = "No story available.";
+      errorMessage = I18n::tr(StrId::ERR_NO_STORY);
     }
-    errorMessage += "\n\nPress any button to reboot to the menu.";
+    errorMessage += I18n::tr(StrId::ERR_REBOOT_HINT);
     Serial.printf("FATAL: %s\n", errorMessage.c_str());
 
-    systemUI->showMessage("eenk SYSTEM ERROR", errorMessage.c_str());
+    systemUI->showMessage(I18n::tr(StrId::ERR_SYSTEM_TITLE), errorMessage.c_str());
 
     while (true) {
 #ifdef PLATFORM_ESP32
@@ -603,7 +612,7 @@ void saveProgress() {
     return;
   }
   
-  systemUI->showLoading("Saving Progress...", 1.0f);
+  systemUI->showLoading(I18n::tr(StrId::SAVING_PROGRESS), 1.0f);
   delay(100);
 
   // Free big UI/font caches and trim old scrollback BEFORE serializing history.
@@ -643,7 +652,7 @@ void loop() {
       Serial.println("Power off requested. Entering deep sleep...");
       delete bookEngine;
       bookEngine = nullptr;
-      systemUI->showSleepCover("Sleeping...", "Book Reader");
+      systemUI->showSleepCover(I18n::tr(StrId::SLEEPING), I18n::tr(StrId::BOOK_READER));
       delay(500);
       HalInit::prepareForSleep();
       esp_deep_sleep_start();
@@ -654,7 +663,7 @@ void loop() {
 #ifdef PLATFORM_ESP32
       Serial.println("Book done. Returning to MENU...");
       if (systemUI) {
-        systemUI->showLoading("Loading...", 1.0f);
+        systemUI->showLoading(I18n::tr(StrId::LOADING), 1.0f);
       }
       BootManager::setBootMode(BootMode::MENU);
       delay(500);
@@ -686,7 +695,7 @@ void loop() {
     engine = nullptr;
 
     if (titleBuf[0] != '\0') {
-      systemUI->showSleepCover("Sleeping...", titleBuf);
+      systemUI->showSleepCover(I18n::tr(StrId::SLEEPING), titleBuf);
     } else {
       systemUI->showSleepCover();
     }
@@ -706,7 +715,7 @@ void loop() {
     Serial.println("Engine done. Returning to MENU...");
     saveProgress();
     if (systemUI) {
-      systemUI->showLoading("Loading...", 1.0f);
+      systemUI->showLoading(I18n::tr(StrId::LOADING), 1.0f);
     }
     BootManager::setBootMode(BootMode::MENU);
     delay(500);

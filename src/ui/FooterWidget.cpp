@@ -1,4 +1,5 @@
 #include "FooterWidget.h"
+#include "../i18n/I18n.h"
 #include "NeuStyle.h"
 #include <GfxRenderer.h>
 #include <cctype>
@@ -30,8 +31,8 @@ void FooterWidget::render(GfxRenderer* r, int displayWidth, int displayHeight) c
         // Convert labels to uppercase
         std::string label0 = actions[0]->customLabel.empty() ? actions[0]->defaultLabel : actions[0]->customLabel;
         std::string label3 = actions[3]->customLabel.empty() ? actions[3]->defaultLabel : actions[3]->customLabel;
-        for (auto& c : label0) c = toupper(c);
-        for (auto& c : label3) c = toupper(c);
+        I18n::toUpper(label0);
+        I18n::toUpper(label3);
 
         std::string trunc0 = r->truncatedText(fontIndex, label0.c_str(), MAX_LABEL_WIDTH);
         std::string trunc3 = r->truncatedText(fontIndex, label3.c_str(), MAX_LABEL_WIDTH);
@@ -75,7 +76,7 @@ void FooterWidget::render(GfxRenderer* r, int displayWidth, int displayHeight) c
                 label = actions[i]->defaultLabel;
             }
             // Convert to uppercase
-            for (auto& c : label) c = toupper(c);
+            I18n::toUpper(label);
 
             // Truncate if > maxLabelW
             std::string truncLabel = r->truncatedText(fontIndex, label.c_str(), maxLabelW);

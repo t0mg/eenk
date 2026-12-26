@@ -21,6 +21,8 @@ struct AppSettings {
   // ── EPUB reader settings ────────────────────────────────────────────────────
   uint8_t epubTextAlign;         // 0=Justify, 1=Left
   bool    epubHyphenation;       // enable/disable hyphenation in EPUB reader
+  // ── Interface ───────────────────────────────────────────────────────────────
+  uint8_t language;              // UI language, I18n::Language (0 = English)
   // ── Human-readable option lists (for UI display) ──────────────────────────
 
   // Choice / UI font names.

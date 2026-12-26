@@ -3,6 +3,7 @@
 #include <SDCardManager.h>
 
 #include "engine/InkEngine.h"
+#include "i18n/I18n.h"
 
 // InkCPP public API (already via InkEngine.h, but choice.h is also needed)
 #include <choice.h>
@@ -256,19 +257,19 @@ void InkEngine::triggerCheckpoint(const std::string &checkpointTitle,
 
   if (!nonFatal) {
     SystemUI ui(_display);
-    ui.showMessage("Save Failed", "Memory too low to save progress.\nPlease restart the device soon.");
+    ui.showMessage(I18n::tr(StrId::SAVE_FAILED_TITLE), I18n::tr(StrId::SAVE_FAILED_LOW_MEM_RESTART));
   }
 }
 
 void InkEngine::handleRuntimeError(const char *errorMsg) {
   SystemUI ui(_display);
-  std::string msg = "A story error occurred:\n\n";
-  msg += (errorMsg && errorMsg[0]) ? errorMsg : "Unknown runtime assert";
+  std::string msg = I18n::tr(StrId::STORY_ERROR_INTRO);
+  msg += (errorMsg && errorMsg[0]) ? errorMsg : I18n::tr(StrId::STORY_ERROR_UNKNOWN);
 
   bool hasCheckpoint = _saveManager.hasUnnamedCheckpoint() || _saveManager.hasNamedCheckpoints();
   if (hasCheckpoint) {
-    msg += "\n\nRewind to last checkpoint?";
-    bool rewind = ui.showConfirmDialog(_input, "Story Error", msg.c_str());
+    msg += I18n::tr(StrId::STORY_ERROR_ASK_REWIND);
+    bool rewind = ui.showConfirmDialog(_input, I18n::tr(StrId::STORY_ERROR_TITLE), msg.c_str());
     if (rewind) {
       int cpIdx = _saveManager.getUnnamedCheckpointIndex();
       if (cpIdx < 0 && !_saveManager.getCheckpoints().empty()) {
@@ -282,8 +283,8 @@ void InkEngine::handleRuntimeError(const char *errorMsg) {
       }
     }
   } else {
-    msg += "\n\nRestart story?";
-    bool restart = ui.showConfirmDialog(_input, "Story Error", msg.c_str());
+    msg += I18n::tr(StrId::STORY_ERROR_ASK_RESTART);
+    bool restart = ui.showConfirmDialog(_input, I18n::tr(StrId::STORY_ERROR_TITLE), msg.c_str());
     if (restart) {
       _saveManager.clearAll(_storage);
       _displayManager.clearHistory();

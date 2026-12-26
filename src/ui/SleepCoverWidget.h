@@ -3,5 +3,5 @@
 
 class SleepCoverWidget {
 public:
-  static void show(IDisplay &display, const char *msg = "Sleeping...", const char *title = nullptr);
+  static void show(IDisplay &display, const char *msg = nullptr, const char *title = nullptr);
 };

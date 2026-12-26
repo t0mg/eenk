@@ -118,6 +118,18 @@ pio run -e x4pro -t upload
 
 ---
 
+## UI Language
+
+The device interface (menus, settings, dialogs, error messages) is available in **English** and **French**. Every firmware contains all languages: pick one on the device in **Options → Language**. The change applies immediately and is saved with the other settings (Recovery Mode uses it too).
+
+The desktop simulator does not persist settings; start it with `--lang fr` to preview the French interface.
+
+Story and book content are never translated: only the firmware's own interface is.
+
+**Adding a language:** add it to `I18n::Language` (with its name and code) in `src/i18n/I18n.h` / `I18n.cpp`, create `src/i18n/lang_<code>.cpp` from `lang_fr.cpp` and return its table from `tableFor()`. Strings a language does not translate fall back to English, and `test_i18n_tables` checks that every translation keeps the same `%` conversions as English. The built-in heading font covers Latin-1 and Œ/œ; the body fonts also cover Latin Extended, Greek, Cyrillic, Arabic and Thai.
+
+---
+
 ## Releases & Versioning
 
 ### Version scheme

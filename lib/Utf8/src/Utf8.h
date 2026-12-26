@@ -1,5 +1,6 @@
 #pragma once
 
+#include <cstddef>
 #include <cstdint>
 #include <string>
 
@@ -31,3 +32,12 @@ void utf8TruncateChars(std::string& str, size_t numChars);
  * Returns bytes written (excluding null).
  */
 size_t utf8SafeCopy(char* dst, size_t dstSize, const char* src);
+
+/**
+ * UTF-8 aware in-place uppercase for ASCII, Latin-1 Supplement (à→À … þ→Þ)
+ * and œ→Œ. Every mapping keeps the same encoded byte length, so the string is
+ * rewritten in place. Other code points (ß, ÿ, non-Latin scripts) are left
+ * unchanged. Processes up to len bytes, or up to the NUL terminator if
+ * len == SIZE_MAX.
+ */
+void utf8ToUpperInPlace(char* s, size_t len = SIZE_MAX);

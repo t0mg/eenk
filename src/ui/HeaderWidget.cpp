@@ -1,6 +1,8 @@
 #include "HeaderWidget.h"
+#include "../i18n/I18n.h"
 #include "NeuStyle.h"
 #include <GfxRenderer.h>
+#include <Utf8.h>
 
 HeaderWidget::HeaderWidget(IDisplay &display, BatteryWidget &battery)
     : _display(display), _battery(&battery) {}
@@ -44,10 +46,8 @@ void HeaderWidget::render(const char *title, int fontIndex) const {
   int i = 0;
   if (title && title[0] != '\0') {
     // Convert provided title to uppercase for neubrutalist style.
-    for (; title[i] && i < 120; i++) {
-      upper[i] = toupper((unsigned char)title[i]);
-    }
-    upper[i] = '\0';
+    i = static_cast<int>(utf8SafeCopy(upper, 121, title));
+    I18n::toUpper(upper);
   } else {
     // Default logo title when no title is provided (lowercase "eenk").
     strcpy(upper, "eenk");

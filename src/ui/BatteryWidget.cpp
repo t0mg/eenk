@@ -10,6 +10,7 @@
 // The BatteryMonitor is polled at most once every POLL_INTERVAL_MS to avoid
 // hammering the ADC or I²C bus on every render tick.
 #include "BatteryWidget.h"
+#include "../i18n/I18n.h"
 
 #ifdef PLATFORM_ESP32
 #include <BatteryMonitor.h>
@@ -157,7 +158,7 @@ void BatteryWidget::draw(int x, int y, bool inverted) {
 #endif
 
   if (isCharging) {
-    snprintf(label, sizeof(label), "CHRG %d%%", pct);
+    snprintf(label, sizeof(label), I18n::tr(StrId::BATTERY_CHARGING_FMT), pct);
   } else {
     snprintf(label, sizeof(label), "%d%%", pct);
   }

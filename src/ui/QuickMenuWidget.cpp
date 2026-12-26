@@ -1,4 +1,5 @@
 #include "QuickMenuWidget.h"
+#include "../i18n/I18n.h"
 #include "HeaderWidget.h"
 #include "LoadingWidget.h"
 #include "NeuStyle.h"
@@ -140,18 +141,18 @@ void QuickMenuWidget::render() {
 
   // Header
   HeaderWidget header(_display, _battery);
-  header.render("QUICK SETTINGS", fontHeading);
+  header.render(I18n::tr(StrId::QS_TITLE), fontHeading);
 
   // Sliders
   uint8_t brightnessPct = _settings.frontLightBrightness;
   LoadingWidget::show(_display, cardX + NeuStyle::MARGIN_X, cardY + 70,
-                      cardW - 2 * NeuStyle::MARGIN_X, 80, "Brightness",
+                      cardW - 2 * NeuStyle::MARGIN_X, 80, I18n::tr(StrId::QS_BRIGHTNESS),
                       brightnessPct / 100.0f, false);
 
   uint8_t warmthPct = _settings.frontLightTemperature;
   LoadingWidget::show(_display, cardX + NeuStyle::MARGIN_X,
                       cardY + 70 + 80 + 10, cardW - 2 * NeuStyle::MARGIN_X, 80,
-                      "Warmth", warmthPct / 100.0f, false);
+                      I18n::tr(StrId::QS_WARMTH), warmthPct / 100.0f, false);
 
   // Divider line
   r->fillRect(cardX + 16, cardY + 246, cardW - 32, NeuStyle::BORDER_W, true);
@@ -178,7 +179,7 @@ void QuickMenuWidget::render() {
   if (!_settings.frontLightEnabled) {
     r->fillRect(toggleX0 + 2, toggleY + 2, toggleW - 4, 56, true);
   }
-  centerText(fontHeading, toggleX0, toggleY, toggleW, 60, "LIGHT",
+  centerText(fontHeading, toggleX0, toggleY, toggleW, 60, I18n::tr(StrId::QS_TOGGLE_LIGHT),
              _settings.frontLightEnabled);
 
   // Touch Scroll Toggle
@@ -186,19 +187,19 @@ void QuickMenuWidget::render() {
   if (!_settings.touchScrollEnabled) {
     r->fillRect(toggleX1 + 2, toggleY + 2, toggleW - 4, 56, true);
   }
-  centerText(fontHeading, toggleX1, toggleY, toggleW, 60, "SWIPE",
+  centerText(fontHeading, toggleX1, toggleY, toggleW, 60, I18n::tr(StrId::QS_TOGGLE_SWIPE),
              _settings.touchScrollEnabled);
 
   // Touch Choices Toggle
   r->drawShadowBox(toggleX2, toggleY, toggleW, 60, NeuStyle::BORDER_W, 4);
   if (!_choicesEnabled) {
-    centerText(fontHeading, toggleX2, toggleY, toggleW, 60, "CHOICES", true);
+    centerText(fontHeading, toggleX2, toggleY, toggleW, 60, I18n::tr(StrId::QS_TOGGLE_CHOICES), true);
     r->fillHalftoneRect(toggleX2 + 2, toggleY + 2, toggleW - 4, 56, true);
   } else {
     if (!_settings.touchChoicesEnabled) {
       r->fillRect(toggleX2 + 2, toggleY + 2, toggleW - 4, 56, true);
     }
-    centerText(fontHeading, toggleX2, toggleY, toggleW, 60, "CHOICES",
+    centerText(fontHeading, toggleX2, toggleY, toggleW, 60, I18n::tr(StrId::QS_TOGGLE_CHOICES),
                _settings.touchChoicesEnabled);
   }
 
@@ -208,7 +209,7 @@ void QuickMenuWidget::render() {
   r->drawShadowBox(cardX + 24, btnY, cardW - 48, 60, NeuStyle::BORDER_W, 4);
   if (_selectedRow == 2)
     r->fillRect(cardX + 26, btnY + 2, cardW - 52, 56, true);
-  centerText(fontHeading, cardX + 24, btnY, cardW - 48, 60, "SLEEP DEVICE",
+  centerText(fontHeading, cardX + 24, btnY, cardW - 48, 60, I18n::tr(StrId::QS_TOGGLE_SLEEP),
              _selectedRow != 2);
 
   _display.present();

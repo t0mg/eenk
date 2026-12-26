@@ -96,3 +96,25 @@ size_t utf8SafeCopy(char* dst, size_t dstSize, const char* src) {
   dst[srcLen] = '\0';
   return srcLen;
 }
+
+void utf8ToUpperInPlace(char* s, size_t len) {
+  if (!s) return;
+  unsigned char* p = reinterpret_cast<unsigned char*>(s);
+  for (size_t i = 0; i < len && p[i] != 0; i++) {
+    const unsigned char c = p[i];
+    if (c >= 'a' && c <= 'z') {
+      p[i] = static_cast<unsigned char>(c - ('a' - 'A'));
+    } else if (c == 0xC3 && i + 1 < len) {
+      // U+00E0..U+00FE (except U+00F7 ÷) → U+00C0..U+00DE
+      const unsigned char n = p[i + 1];
+      if (n == 0) break;
+      if (n >= 0xA0 && n <= 0xBE && n != 0xB7) p[i + 1] = static_cast<unsigned char>(n - 0x20);
+      i++;
+    } else if (c == 0xC5 && i + 1 < len) {
+      // U+0153 œ → U+0152 Œ
+      if (p[i + 1] == 0) break;
+      if (p[i + 1] == 0x93) p[i + 1] = 0x92;
+      i++;
+    }
+  }
+}

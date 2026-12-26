@@ -1,0 +1,184 @@
+// eenk — UI string identifiers
+//
+// Single source of truth for every translatable UI string. Each language
+// (lang_<code>.cpp) maps a subset of these ids to text; ids a translation does
+// not provide fall back to English, so adding a key never breaks a language.
+#pragma once
+
+#include <cstddef>
+#include <cstdint>
+
+// clang-format off
+#define EENK_I18N_KEYS(X) \
+  /* Footer buttons */ \
+  X(BTN_BACK) \
+  X(BTN_CANCEL) \
+  X(BTN_CONFIRM) \
+  X(BTN_SELECT) \
+  X(BTN_PREV) \
+  X(BTN_NEXT) \
+  X(BTN_OPEN) \
+  X(BTN_OPTIONS) \
+  X(BTN_SAVE_EXIT) \
+  X(BTN_CHANGE) \
+  X(BTN_EXIT) \
+  X(BTN_GO) \
+  X(BTN_UP) \
+  X(BTN_DOWN) \
+  /* Generic system screens */ \
+  X(SLEEPING) \
+  X(LOADING) \
+  X(SAVING_PROGRESS) \
+  X(BATTERY_DEPLETED) \
+  X(BATTERY_CHARGING_FMT) \
+  X(BOOK_READER) \
+  X(USB_CONNECTED) \
+  X(USB_DO_NOT_UNPLUG) \
+  X(SIZE_BYTES_FMT) \
+  X(SIZE_KB_FMT) \
+  X(SIZE_MB_INT_FMT) \
+  X(SIZE_MB_DEC_FMT) \
+  X(SIZE_MB_FLOAT_FMT) \
+  /* Quick settings */ \
+  X(QS_TITLE) \
+  X(QS_BRIGHTNESS) \
+  X(QS_WARMTH) \
+  X(QS_TOGGLE_LIGHT) \
+  X(QS_TOGGLE_SWIPE) \
+  X(QS_TOGGLE_CHOICES) \
+  X(QS_TOGGLE_SLEEP) \
+  /* Settings view */ \
+  X(SET_TITLE) \
+  X(SET_STORY_FONT) \
+  X(SET_CHOICE_FONT) \
+  X(SET_MARGIN) \
+  X(SET_FULL_REFRESH) \
+  X(SET_SLEEP_SAVE) \
+  X(SET_OVERRIDE_FONT) \
+  X(SET_SWITCH_FIRMWARE) \
+  X(SET_SD_FIRMWARE_UPDATE) \
+  X(SET_FIRMWARE) \
+  X(SET_LANGUAGE) \
+  X(VAL_DEFAULT) \
+  X(VAL_ON) \
+  X(VAL_OFF) \
+  X(VAL_NEVER) \
+  X(VAL_OTHER_SLOT) \
+  X(VAL_MARGIN_TIGHT) \
+  X(VAL_MARGIN_NORMAL) \
+  X(VAL_MARGIN_WIDE) \
+  X(VAL_MARGIN_EXTRA_WIDE) \
+  X(VAL_REFRESH_EVERY_FMT) \
+  X(VAL_SLEEP_1MIN) \
+  X(VAL_SLEEP_2MIN) \
+  X(VAL_SLEEP_5MIN) \
+  /* Library */ \
+  X(LIB_BADGE_LOADED) \
+  X(LIB_EMPTY_1) \
+  X(LIB_EMPTY_2) \
+  X(LIB_EMPTY_3) \
+  X(LIB_NO_SD_1) \
+  X(LIB_NO_SD_2) \
+  X(LIB_NO_SD_3) \
+  X(LIB_RESUMING_BOOK) \
+  X(LIB_OPENING_BOOK) \
+  X(LIB_RESUMING_STORY) \
+  X(LIB_LOADING_STORY) \
+  /* Boot / story loading errors (main.cpp) */ \
+  X(ERR_SYSTEM_TITLE) \
+  X(ERR_SD_TITLE) \
+  X(ERR_BOOK_TITLE) \
+  X(ERR_SD_MOUNT_BACK) \
+  X(ERR_NO_BOOK_BACK) \
+  X(ERR_OPEN_BOOK_BACK) \
+  X(ERR_SD_UNSUPPORTED) \
+  X(ERR_STORY_NOT_FOUND_FMT) \
+  X(ERR_NO_STORY_SELECTED) \
+  X(ERR_STORY_READ) \
+  X(ERR_STORY_TOO_LARGE_FMT) \
+  X(ERR_STORY_INVALID) \
+  X(ERR_STORY_STREAM) \
+  X(ERR_STORY_NO_CACHE) \
+  X(ERR_NO_BIN_STORIES) \
+  X(ERR_NO_SD) \
+  X(ERR_NO_STORY) \
+  X(ERR_REBOOT_HINT) \
+  /* Story runtime (engine/) */ \
+  X(STORY_THE_END) \
+  X(STORY_MENU_TITLE) \
+  X(STORY_MENU_SAVE_EXIT) \
+  X(STORY_MENU_REWIND_LAST) \
+  X(STORY_MENU_REWIND_TO) \
+  X(STORY_MENU_RESTART) \
+  X(STORY_MENU_SWITCH_TO_FMT) \
+  X(STORY_MENU_SWITCH_FW) \
+  X(SAVE_FAILED_TITLE) \
+  X(SAVE_FAILED_LOW_MEM_RESTART) \
+  X(SAVE_FAILED_LOW_MEM) \
+  X(SAVE_FAILED_SWITCH_CANCELLED) \
+  X(STORY_ERROR_TITLE) \
+  X(STORY_ERROR_INTRO) \
+  X(STORY_ERROR_UNKNOWN) \
+  X(STORY_ERROR_ASK_REWIND) \
+  X(STORY_ERROR_ASK_RESTART) \
+  X(CONFIRM_REWIND_TITLE) \
+  X(CONFIRM_REWIND_LAST_MSG) \
+  X(CONFIRM_REWIND_TO_FMT) \
+  X(CONFIRM_RESTART_TITLE) \
+  X(CONFIRM_RESTART_MSG) \
+  X(SWITCH_SAVE_BOOT_FMT) \
+  X(SWITCH_SAVE_BOOT_OTHER) \
+  X(SWITCH_FAILED_CORRUPT_OR_OTA) \
+  /* EPUB reader (book/) */ \
+  X(BOOK_MENU_TITLE) \
+  X(BOOK_TOC) \
+  X(BOOK_EXIT_TO_LIBRARY) \
+  X(BOOK_RESUME) \
+  X(BOOK_CHAPTER_FMT) \
+  X(BOOK_FALLBACK_TITLE) \
+  X(BOOK_UNTITLED) \
+  X(BOOK_PAGE_SUFFIX_FMT) \
+  X(BOOK_EXIT_TITLE) \
+  X(BOOK_EXIT_MSG) \
+  /* Firmware switch / SD update (fwupdate/) */ \
+  X(FW_SWITCH_ASK_TITLE) \
+  X(FW_SWITCH_FAILED_TITLE) \
+  X(FW_SWITCHING_TITLE) \
+  X(FW_RESTARTING) \
+  X(FW_NO_VALID_OTHER) \
+  X(FW_BOOT_FMT) \
+  X(FW_BOOT_OTHER) \
+  X(FW_CORRUPT_REFLASH) \
+  X(FW_CORRUPT_SELECT_BIN) \
+  X(FW_OTA_SWITCH_ERROR) \
+  X(FW_RECOVERY_TITLE) \
+  X(FW_SD_UPDATE_TITLE) \
+  X(FW_SD_NOT_MOUNTED) \
+  X(FW_NO_BIN_FOUND) \
+  X(FW_SWITCH_INSTANT_FMT) \
+  X(FW_OTHER_SLOT) \
+  X(FW_CACHED_SUFFIX) \
+  X(FW_SELECT_TITLE) \
+  X(FW_VALIDATING) \
+  X(FW_UPDATING) \
+  X(FW_UPDATE_FAILED_TITLE) \
+  X(FW_ALREADY_CACHED) \
+  X(FW_UPDATE_ASK_TITLE) \
+  X(FW_DO_NOT_POWER_OFF) \
+  X(FW_UPDATE_COMPLETE_TITLE) \
+  X(FW_ERR_OPEN) \
+  X(FW_ERR_INVALID) \
+  X(FW_ERR_TOO_LARGE) \
+  X(FW_ERR_TOO_SMALL) \
+  X(FW_ERR_WRONG_DEVICE) \
+  X(FW_ERR_WRITE)
+// clang-format on
+
+enum class StrId : uint16_t {
+#define EENK_I18N_ENUM(k) k,
+  EENK_I18N_KEYS(EENK_I18N_ENUM)
+#undef EENK_I18N_ENUM
+  COUNT
+};
+
+constexpr size_t kStrIdCount = static_cast<size_t>(StrId::COUNT);
