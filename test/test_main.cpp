@@ -399,9 +399,7 @@ public:
 
 protected:
   void scanSD() override {
-    for (auto &e : _entries) {
-      e = {};
-    }
+    clearEntries();
     _numEntries = 8;
 
     snprintf(_entries[0].title, sizeof(_entries[0].title),
@@ -480,6 +478,102 @@ void test_library_screenshot(void) {
   TEST_ASSERT_EQUAL(1, 1);
 }
 
+// ── Library list capacity (runtime-sized, per-target cap) ───────────────────
+
+class TestLibraryProbe : public Library {
+public:
+  TestLibraryProbe(IDisplay &display, IInput &input, BatteryWidget &battery,
+                   IFrontlight *frontlight, AppSettings &settings,
+                   int fill = 0)
+      : Library(display, input, battery, frontlight, settings), _fill(fill) {}
+
+  int capacity() const { return _capacity; }
+  int count() const { return _numEntries; }
+  bool truncated() const { return _listTruncated; }
+  const char *titleAt(int i) const { return _entries[i].title; }
+
+  void setTitles(const char *const *titles, int n) {
+    clearEntries();
+    for (int i = 0; i < n && i < _capacity; i++) {
+      snprintf(_entries[i].title, sizeof(_entries[i].title), "%s", titles[i]);
+    }
+    _numEntries = n < _capacity ? n : _capacity;
+  }
+  void sort() { sortEntries(); }
+
+protected:
+  // Fill the list with _fill stories (capped at the capacity), like a scan
+  // that runs out of room, then finish the scan as the real one does.
+  void scanSD() override {
+    clearEntries();
+    _numEntries = 0;
+    for (int i = 0; i < _fill && _numEntries < _capacity; i++) {
+      StoryEntry &e = _entries[_numEntries++];
+      snprintf(e.title, sizeof(e.title), "Story %04d", _fill - i);
+      snprintf(e.author, sizeof(e.author), "Author %d", i % 7);
+      e.sizeBytes = 100000 + i;
+      e.hasMetadata = true;
+    }
+    finishScan();
+  }
+
+private:
+  int _fill;
+};
+
+void test_library_capacity(void) {
+  TestDisplay display;
+  MockInput input;
+  BatteryMonitor battery;
+  BatteryWidget widget(display.renderer, battery);
+  AppSettings settings = AppSettings::defaults();
+
+  TestLibraryProbe library(display, input, widget, nullptr, settings);
+  TEST_ASSERT_TRUE(library.capacity() >= 32);
+  TEST_ASSERT_TRUE(library.capacity() <= EENK_MAX_STORIES_CAP);
+  // On the desktop build nothing limits the heap: the full cap is used.
+  TEST_ASSERT_EQUAL(EENK_MAX_STORIES_CAP, library.capacity());
+}
+
+void test_library_sort_case_insensitive(void) {
+  TestDisplay display;
+  MockInput input;
+  BatteryMonitor battery;
+  BatteryWidget widget(display.renderer, battery);
+  AppSettings settings = AppSettings::defaults();
+
+  TestLibraryProbe library(display, input, widget, nullptr, settings);
+  const char *titles[] = {"zork", "Anchorhead", "loup solitaire 10",
+                          "Loup Solitaire 1", "anchorhead II", "Milly"};
+  library.setTitles(titles, 6);
+  library.sort();
+  TEST_ASSERT_EQUAL_STRING("Anchorhead", library.titleAt(0));
+  TEST_ASSERT_EQUAL_STRING("anchorhead II", library.titleAt(1));
+  TEST_ASSERT_EQUAL_STRING("Loup Solitaire 1", library.titleAt(2));
+  TEST_ASSERT_EQUAL_STRING("loup solitaire 10", library.titleAt(3));
+  TEST_ASSERT_EQUAL_STRING("Milly", library.titleAt(4));
+  TEST_ASSERT_EQUAL_STRING("zork", library.titleAt(5));
+}
+
+void test_library_full_screenshot(void) {
+  TestDisplay display;
+  MockInput input;
+  BatteryMonitor battery;
+  BatteryWidget widget(display.renderer, battery);
+  AppSettings settings = AppSettings::defaults();
+
+  // One story more than fits: the list is full and says so in the header.
+  TestLibraryProbe library(display, input, widget, nullptr, settings,
+                           EENK_MAX_STORIES_CAP + 1);
+  library.run();
+  TEST_ASSERT_TRUE(library.truncated());
+  TEST_ASSERT_EQUAL(library.capacity(), library.count());
+  TEST_ASSERT_EQUAL_STRING("Story 0002", library.titleAt(0)); // sorted
+
+  saveBMP("test/golden/test_library_full.bmp", display.eink.getFrameBuffer(),
+          display.getWidth(), display.getHeight());
+}
+
 class TestLibraryWithEpub : public Library {
 public:
   TestLibraryWithEpub(IDisplay &display, IInput &input, BatteryWidget &battery,
@@ -488,9 +582,7 @@ public:
 
 protected:
   void scanSD() override {
-    for (auto &e : _entries) {
-      e = {};
-    }
+    clearEntries();
     _numEntries = 8;
 
     snprintf(_entries[0].title, sizeof(_entries[0].title),
@@ -5074,6 +5166,9 @@ int main(int argc, char **argv) {
   RUN_TEST(test_battery_widget_screenshot);
   RUN_TEST(test_library_screenshot);
   RUN_TEST(test_library_with_epub);
+  RUN_TEST(test_library_capacity);
+  RUN_TEST(test_library_sort_case_insensitive);
+  RUN_TEST(test_library_full_screenshot);
   RUN_TEST(test_settings_view_screenshot);
   RUN_TEST(test_settings_view_fr_screenshot);
   RUN_TEST(test_fonts_screenshot);
