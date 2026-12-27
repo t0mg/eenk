@@ -141,6 +141,77 @@
         closeLightbox();
       }
 
+      let webglProbeDone = false;
+
+      function countNonBlackPixels(source) {
+        try {
+          const probe = document.createElement('canvas');
+          probe.width = 16;
+          probe.height = 16;
+          const ctx = probe.getContext('2d', { willReadFrequently: true });
+          if (!ctx) return -1;
+          ctx.drawImage(source, 0, 0, 16, 16);
+          const data = ctx.getImageData(0, 0, 16, 16).data;
+          let nonBlack = 0;
+          for (let i = 0; i < data.length; i += 4) {
+            if (data[i + 3] > 20 && (data[i] > 5 || data[i + 1] > 5 || data[i + 2] > 5)) {
+              nonBlack++;
+            }
+          }
+          return nonBlack;
+        } catch (_) {
+          return -1;
+        }
+      }
+
+      function verifyRenderedPixels(item, allowRetry) {
+        if (!item || !item.viewer || item.card.classList.contains('webgl-fallback')) return;
+        const mv = item.viewer;
+        if (!mv.loaded) return;
+        const rect = mv.getBoundingClientRect();
+        if (rect.width < 10 || rect.height < 10 || rect.bottom <= 0 || rect.top >= window.innerHeight) return;
+
+        const cvs = mv.shadowRoot && mv.shadowRoot.querySelector('canvas');
+        if (!cvs || cvs.width === 0 || cvs.height === 0) {
+          if (!allowRetry) activateAllFallbacks();
+          return;
+        }
+
+        // Fast-path: check the visible shadow canvas directly (0.1 ms)
+        const directCount = countNonBlackPixels(cvs);
+        if (directCount >= 4) {
+          if (!allowRetry) webglProbeDone = true;
+          return;
+        }
+
+        // Authoritative check via model-viewer's synchronous toDataURL()
+        if (typeof mv.toDataURL !== 'function') return;
+        let dataUrl = '';
+        try {
+          dataUrl = mv.toDataURL('image/png');
+        } catch (_) {
+          activateAllFallbacks();
+          return;
+        }
+        if (!dataUrl || dataUrl.length < 100) {
+          activateAllFallbacks();
+          return;
+        }
+        const img = new Image();
+        img.onload = function () {
+          const count = countNonBlackPixels(img);
+          if (count >= 0 && count < 4) {
+            activateAllFallbacks();
+          } else if (!allowRetry) {
+            webglProbeDone = true;
+          }
+        };
+        img.onerror = function () {
+          activateAllFallbacks();
+        };
+        img.src = dataUrl;
+      }
+
       deviceCards.forEach(function (card) {
         const imgBox = card.querySelector('.device-img');
         const viewer = imgBox && imgBox.querySelector('model-viewer[src]');
@@ -158,6 +229,12 @@
         };
         const idx = modelItems.length;
         modelItems.push(item);
+
+        viewer.addEventListener('load', function () {
+          if (webglProbeDone) return;
+          setTimeout(function () { verifyRenderedPixels(item, true); }, 550);
+          setTimeout(function () { verifyRenderedPixels(item, false); }, 1650);
+        });
 
         viewer.addEventListener('error', function (e) {
           const errType = e && e.detail && e.detail.type;
