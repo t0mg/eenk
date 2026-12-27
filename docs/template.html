@@ -117,6 +117,163 @@
         }
       }
 
+      // ── 3D Model Gallery Expand Lightbox ──────────────────────────────
+      const deviceCards = Array.from(document.querySelectorAll('.device-card'));
+      const modelItems = [];
+      deviceCards.forEach(function (card) {
+        const imgBox = card.querySelector('.device-img');
+        const viewer = imgBox && imgBox.querySelector('model-viewer[src]');
+        if (!imgBox || !viewer) return;
+        const labelEl = card.querySelector('.device-label');
+        const label = (labelEl ? labelEl.textContent : viewer.getAttribute('alt') || '3D Model').trim();
+        const item = {
+          label: label,
+          src: viewer.getAttribute('src'),
+          alt: viewer.getAttribute('alt') || (label + ' 3D Model')
+        };
+        const idx = modelItems.length;
+        modelItems.push(item);
+
+        const expandBtn = document.createElement('button');
+        expandBtn.type = 'button';
+        expandBtn.className = 'device-expand-btn';
+        expandBtn.setAttribute('aria-label', 'Expand ' + label + ' 3D view');
+        expandBtn.title = 'Expand 3D view';
+        expandBtn.innerHTML = '<span class="material-symbols-outlined" aria-hidden="true">open_in_full</span>';
+        expandBtn.addEventListener('click', function (e) {
+          e.stopPropagation();
+          openLightbox(idx, expandBtn);
+        });
+        imgBox.appendChild(expandBtn);
+      });
+
+      let lightbox = null;
+      let lbTitle = null;
+      let lbViewer = null;
+      let lbClose = null;
+      let lbTabs = [];
+      let activeIdx = 0;
+      let lastTrigger = null;
+
+      function ensureLightbox() {
+        if (lightbox) return;
+        lightbox = document.createElement('div');
+        lightbox.className = 'model-lightbox';
+        lightbox.setAttribute('role', 'dialog');
+        lightbox.setAttribute('aria-modal', 'true');
+        lightbox.setAttribute('aria-labelledby', 'model-lightbox-title');
+
+        const dialog = document.createElement('div');
+        dialog.className = 'model-lightbox-dialog';
+
+        const header = document.createElement('div');
+        header.className = 'model-lightbox-header';
+        header.innerHTML =
+          '<div class="model-lightbox-title-wrap">' +
+            '<span id="model-lightbox-title" class="model-lightbox-title"></span>' +
+            '<span class="model-lightbox-hint">Drag to rotate · Scroll to zoom</span>' +
+          '</div>';
+
+        lbClose = document.createElement('button');
+        lbClose.type = 'button';
+        lbClose.className = 'model-lightbox-close';
+        lbClose.setAttribute('aria-label', 'Close 3D viewer');
+        lbClose.title = 'Close (Esc)';
+        lbClose.innerHTML = '<span class="material-symbols-outlined" aria-hidden="true">close</span>';
+        lbClose.addEventListener('click', closeLightbox);
+        header.appendChild(lbClose);
+
+        const stage = document.createElement('div');
+        stage.className = 'model-lightbox-stage';
+        lbViewer = document.createElement('model-viewer');
+        lbViewer.setAttribute('camera-controls', '');
+        lbViewer.setAttribute('auto-rotate', '');
+        lbViewer.setAttribute('shadow-intensity', '1');
+        lbViewer.setAttribute('interaction-prompt', 'auto');
+        lbViewer.setAttribute('min-field-of-view', '10deg');
+        lbViewer.setAttribute('max-field-of-view', '45deg');
+        lbViewer.setAttribute('touch-action', 'none');
+        stage.appendChild(lbViewer);
+
+        dialog.appendChild(header);
+        dialog.appendChild(stage);
+
+        if (modelItems.length > 1) {
+          const tabBar = document.createElement('div');
+          tabBar.className = 'model-lightbox-tabs';
+          modelItems.forEach(function (item, i) {
+            const tab = document.createElement('button');
+            tab.type = 'button';
+            tab.className = 'model-lightbox-tab';
+            tab.textContent = item.label;
+            tab.addEventListener('click', function () {
+              selectModel(i);
+            });
+            tabBar.appendChild(tab);
+            lbTabs.push(tab);
+          });
+          dialog.appendChild(tabBar);
+        }
+
+        lightbox.appendChild(dialog);
+        lightbox.addEventListener('click', function (e) {
+          if (e.target === lightbox) closeLightbox();
+        });
+        document.body.appendChild(lightbox);
+        lbTitle = dialog.querySelector('#model-lightbox-title');
+      }
+
+      function selectModel(idx) {
+        activeIdx = idx;
+        const item = modelItems[idx];
+        if (!item || !lbViewer) return;
+        lbTitle.textContent = item.label;
+        lbViewer.setAttribute('alt', item.alt);
+        lbViewer.setAttribute('camera-orbit', '0deg 75deg auto');
+        lbViewer.setAttribute('field-of-view', 'auto');
+        lbViewer.setAttribute('src', item.src);
+        if (typeof lbViewer.resetTurntableRotation === 'function') {
+          lbViewer.resetTurntableRotation(0);
+        }
+        if (typeof lbViewer.jumpCameraToGoal === 'function') {
+          lbViewer.jumpCameraToGoal();
+        }
+        lbTabs.forEach(function (tab, i) {
+          const isActive = i === idx;
+          tab.classList.toggle('active', isActive);
+          tab.setAttribute('aria-pressed', isActive ? 'true' : 'false');
+        });
+      }
+
+      function openLightbox(idx, trigger) {
+        ensureLightbox();
+        lastTrigger = trigger || null;
+        selectModel(idx);
+        lightbox.classList.add('open');
+        document.body.style.overflow = 'hidden';
+        lbClose.focus();
+      }
+
+      function closeLightbox() {
+        if (!lightbox || !lightbox.classList.contains('open')) return;
+        lightbox.classList.remove('open');
+        document.body.style.overflow = '';
+        if (lastTrigger && typeof lastTrigger.focus === 'function') {
+          lastTrigger.focus();
+        }
+      }
+
+      document.addEventListener('keydown', function (e) {
+        if (!lightbox || !lightbox.classList.contains('open')) return;
+        if (e.key === 'Escape') {
+          closeLightbox();
+        } else if (e.key === 'ArrowRight' && modelItems.length > 1) {
+          selectModel((activeIdx + 1) % modelItems.length);
+        } else if (e.key === 'ArrowLeft' && modelItems.length > 1) {
+          selectModel((activeIdx - 1 + modelItems.length) % modelItems.length);
+        }
+      });
+
       // ── Privacy-first anonymous metrics (no cookies, no personal data) ──
       const METRICS_ENDPOINT = '{{METRICS_ENDPOINT}}';
       const PAGE_ID = '{{PAGE_ID}}';

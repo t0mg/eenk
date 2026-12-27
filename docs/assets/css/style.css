@@ -524,6 +524,10 @@ hr {
   font-weight: 500;
 }
 
+.hero .tagline a {
+  background-color: var(--color-fg);
+}
+
 .hero-ctas {
   display: flex;
   gap: 1rem;
@@ -705,6 +709,7 @@ hr {
 }
 
 .device-card .device-img {
+  position: relative;
   aspect-ratio: 3/4;
   background: var(--color-light);
   background-image: var(--dither-bg);
@@ -713,6 +718,189 @@ hr {
   display: flex;
   align-items: center;
   justify-content: center;
+}
+
+.device-expand-btn {
+  position: absolute;
+  right: 0.5rem;
+  bottom: 0.5rem;
+  z-index: 2;
+  width: 30px;
+  height: 30px;
+  padding: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--color-bg);
+  color: var(--color-fg);
+  border: var(--border);
+  box-shadow: var(--shadow-hard-sm);
+  cursor: pointer;
+  transition: transform 0.12s ease, box-shadow 0.12s ease, background-color 0.15s ease, color 0.15s ease;
+}
+
+.device-expand-btn .material-symbols-outlined {
+  font-size: 16px;
+}
+
+.device-expand-btn:hover,
+.device-expand-btn:focus-visible {
+  background: var(--color-accent);
+  color: #FFFFFF;
+  transform: translate3d(-1px, -1px, 0);
+  box-shadow: 3px 3px 0px #111111;
+  outline: none;
+}
+
+/* ── 3D Model Lightbox Modal ────────────────────────────────── */
+.model-lightbox {
+  position: fixed;
+  inset: 0;
+  z-index: 1000;
+  display: none;
+  align-items: center;
+  justify-content: center;
+  padding: 1.25rem;
+  background-color: transparent;
+  background-image: var(--dither-bg);
+  background-size: var(--dither-size);
+  image-rendering: pixelated;
+}
+
+.model-lightbox.open {
+  display: flex;
+}
+
+.model-lightbox-dialog {
+  width: min(92vw, 960px);
+  height: min(88vh, 820px);
+  background: var(--color-bg);
+  border: var(--border);
+  box-shadow: 8px 8px 0px #111111;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+.model-lightbox-header {
+  background: var(--color-fg);
+  color: var(--color-bg);
+  padding: 0.6rem 0.9rem;
+  border-bottom: var(--border);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+}
+
+.model-lightbox-title-wrap {
+  display: flex;
+  align-items: baseline;
+  gap: 0.9rem;
+  min-width: 0;
+}
+
+.model-lightbox-title {
+  font-family: var(--font-heading);
+  font-size: 0.95rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  white-space: nowrap;
+}
+
+.model-lightbox-hint {
+  font-size: 0.78rem;
+  opacity: 0.7;
+  white-space: nowrap;
+}
+
+.model-lightbox-close {
+  width: 32px;
+  height: 32px;
+  padding: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: transparent;
+  color: var(--color-bg);
+  border: 2px solid var(--color-bg);
+  cursor: pointer;
+  flex-shrink: 0;
+  transition: background-color 0.15s ease, color 0.15s ease, border-color 0.15s ease;
+}
+
+.model-lightbox-close .material-symbols-outlined {
+  font-size: 18px;
+}
+
+.model-lightbox-close:hover,
+.model-lightbox-close:focus-visible {
+  background: var(--color-accent);
+  border-color: var(--color-accent);
+  color: #FFFFFF;
+  outline: none;
+}
+
+.model-lightbox-stage {
+  flex: 1;
+  min-height: 0;
+  position: relative;
+  background: var(--color-light);
+  background-image: var(--dither-bg);
+  background-size: var(--dither-size);
+  image-rendering: pixelated;
+}
+
+.model-lightbox-stage model-viewer {
+  width: 100%;
+  height: 100%;
+  --poster-color: transparent;
+}
+
+.model-lightbox-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 0.5rem;
+  padding: 0.65rem 0.9rem;
+  background: var(--color-bg);
+  border-top: var(--border);
+}
+
+.model-lightbox-tab {
+  font-family: var(--font-heading);
+  font-size: 0.78rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  padding: 0.35rem 0.75rem;
+  background: var(--color-bg);
+  color: var(--color-fg);
+  border: var(--border);
+  cursor: pointer;
+  transition: transform 0.12s ease, box-shadow 0.12s ease, background-color 0.15s ease, color 0.15s ease;
+}
+
+.model-lightbox-tab:hover,
+.model-lightbox-tab:focus-visible {
+  background: var(--color-accent);
+  color: #FFFFFF;
+  transform: translate3d(-1px, -1px, 0);
+  box-shadow: var(--shadow-hard-sm);
+  outline: none;
+}
+
+.model-lightbox-tab.active {
+  background: var(--color-fg);
+  color: var(--color-bg);
+  box-shadow: var(--shadow-hard-sm);
+}
+
+.model-lightbox-tab.active:hover {
+  background: var(--color-fg);
+  color: var(--color-bg);
+  transform: none;
 }
 
 .device-card .device-img model-viewer {
@@ -741,7 +929,7 @@ hr {
 }
 
 .device-specs {
-  overflow: scroll;
+  overflow: auto;
 }
 
 .device-specs table {
@@ -908,6 +1096,30 @@ body.is-module #main-content {
 
   .device-card .device-label {
     flex-grow: 1;
+  }
+
+  .model-lightbox {
+    padding: 0.5rem;
+  }
+
+  .model-lightbox-dialog {
+    width: 96vw;
+    height: 88dvh;
+    box-shadow: 4px 4px 0px #111111;
+  }
+
+  .model-lightbox-hint {
+    display: none;
+  }
+
+  .model-lightbox-tabs {
+    padding: 0.5rem;
+    gap: 0.4rem;
+  }
+
+  .model-lightbox-tab {
+    font-size: 0.72rem;
+    padding: 0.3rem 0.55rem;
   }
 
   .features-grid {
