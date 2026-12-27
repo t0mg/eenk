@@ -525,7 +525,7 @@ hr {
 }
 
 .hero .tagline a {
-  background-color: var(--color-fg);
+  color: rgba(0, 0, 0, 1);
 }
 
 .hero-ctas {
