@@ -30,7 +30,7 @@
   <link rel="stylesheet" href="{{ASSET_ROOT}}assets/css/style.css" />
 
   <!-- 3D Model Viewer -->
-  <script type="module" src="https://ajax.googleapis.com/ajax/libs/model-viewer/3.5.0/model-viewer.min.js"></script>
+  <script type="module" src="https://ajax.googleapis.com/ajax/libs/model-viewer/4.4.0/model-viewer.min.js"></script>
   <script type="application/ld+json">
 {{JSON_LD}}
   </script>
@@ -117,9 +117,30 @@
         }
       }
 
-      // ── 3D Model Gallery Expand Lightbox ──────────────────────────────
+      // ── 3D Model Gallery Expand Lightbox & WebGL Fallback ─────────────
       const deviceCards = Array.from(document.querySelectorAll('.device-card'));
       const modelItems = [];
+
+      function activateCardFallback(item) {
+        if (!item || !item.poster || item.card.classList.contains('webgl-fallback')) return;
+        if (item.viewer && typeof item.viewer.showPoster === 'function') {
+          try { item.viewer.showPoster(); } catch (_) { }
+        }
+        if (!item.imgBox.querySelector('.device-poster-fallback')) {
+          const fallbackImg = document.createElement('img');
+          fallbackImg.className = 'device-poster-fallback';
+          fallbackImg.src = item.poster;
+          fallbackImg.alt = item.alt;
+          item.imgBox.appendChild(fallbackImg);
+        }
+        item.card.classList.add('webgl-fallback');
+      }
+
+      function activateAllFallbacks() {
+        modelItems.forEach(activateCardFallback);
+        closeLightbox();
+      }
+
       deviceCards.forEach(function (card) {
         const imgBox = card.querySelector('.device-img');
         const viewer = imgBox && imgBox.querySelector('model-viewer[src]');
@@ -127,12 +148,25 @@
         const labelEl = card.querySelector('.device-label');
         const label = (labelEl ? labelEl.textContent : viewer.getAttribute('alt') || '3D Model').trim();
         const item = {
+          card: card,
+          imgBox: imgBox,
+          viewer: viewer,
           label: label,
           src: viewer.getAttribute('src'),
+          poster: viewer.getAttribute('poster') || '',
           alt: viewer.getAttribute('alt') || (label + ' 3D Model')
         };
         const idx = modelItems.length;
         modelItems.push(item);
+
+        viewer.addEventListener('error', function (e) {
+          const errType = e && e.detail && e.detail.type;
+          if (errType === 'webglcontextlost' || errType === 'webglcontextcreationerror') {
+            activateAllFallbacks();
+          } else {
+            activateCardFallback(item);
+          }
+        });
 
         const expandBtn = document.createElement('button');
         expandBtn.type = 'button';
@@ -146,6 +180,24 @@
         });
         imgBox.appendChild(expandBtn);
       });
+
+      if (modelItems.length > 0) {
+        window.addEventListener('webglcontextlost', function () {
+          activateAllFallbacks();
+        }, true);
+        window.addEventListener('error', function (e) {
+          const msg = (e && e.message) || '';
+          if (msg.includes("reading 'xr'") || msg.includes('getFieldOfView') || msg.includes('WebGL')) {
+            activateAllFallbacks();
+          }
+        });
+        window.addEventListener('unhandledrejection', function (e) {
+          const msg = String((e && e.reason) || '');
+          if (msg.includes('getFieldOfView') || msg.includes('WebGL')) {
+            activateAllFallbacks();
+          }
+        });
+      }
 
       let lightbox = null;
       let lbTitle = null;
@@ -193,6 +245,9 @@
         lbViewer.setAttribute('min-field-of-view', '10deg');
         lbViewer.setAttribute('max-field-of-view', '45deg');
         lbViewer.setAttribute('touch-action', 'none');
+        lbViewer.addEventListener('error', function () {
+          activateAllFallbacks();
+        });
         stage.appendChild(lbViewer);
 
         dialog.appendChild(header);
@@ -229,6 +284,11 @@
         if (!item || !lbViewer) return;
         lbTitle.textContent = item.label;
         lbViewer.setAttribute('alt', item.alt);
+        if (item.poster) {
+          lbViewer.setAttribute('poster', item.poster);
+        } else {
+          lbViewer.removeAttribute('poster');
+        }
         lbViewer.setAttribute('camera-orbit', '0deg 75deg auto');
         lbViewer.setAttribute('field-of-view', 'auto');
         lbViewer.setAttribute('src', item.src);

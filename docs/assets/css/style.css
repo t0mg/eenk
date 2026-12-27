@@ -856,6 +856,15 @@ hr {
   width: 100%;
   height: 100%;
   --poster-color: transparent;
+  image-rendering: auto;
+}
+
+.model-lightbox-stage .device-poster-fallback {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  image-rendering: auto;
+  display: block;
 }
 
 .model-lightbox-tabs {
@@ -908,6 +917,20 @@ hr {
   height: 100%;
   object-fit: cover;
   --poster-color: transparent;
+  image-rendering: auto;
+}
+
+.device-card .device-img .device-poster-fallback {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  image-rendering: auto;
+  display: block;
+}
+
+.device-card.webgl-fallback .device-img model-viewer,
+.device-card.webgl-fallback .device-expand-btn {
+  display: none;
 }
 
 .device-card .device-img img {
@@ -1095,7 +1118,14 @@ body.is-module #main-content {
   }
 
   .device-card .device-label {
-    flex-grow: 1;
+    flex: 1 1 0;
+    min-width: 0;
+    white-space: normal;
+  }
+
+  .device-card .device-img {
+    flex-shrink: 0;
+    height: 100%;
   }
 
   .model-lightbox {

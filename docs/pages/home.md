@@ -61,25 +61,25 @@ Write interactive stories with the [**eenky** IDE](eenky/) (or any other text ed
   <div class="device-card">
     <div class="device-label">Xteink X3</div>
     <div class="device-img">
-      <model-viewer src="assets/glb/X3-En-White.glb" alt="Xteink X3 3D Model" interaction-prompt="none" auto-rotate camera-controls shadow-intensity="1" touch-action="pan-y"></model-viewer>
+      <model-viewer src="assets/glb/X3-En-White.glb" poster="assets/images/poster-x3.png" alt="Xteink X3 3D Model" interaction-prompt="none" auto-rotate camera-controls shadow-intensity="1" touch-action="pan-y"></model-viewer>
     </div>
   </div>
   <div class="device-card">
     <div class="device-label">Xteink X4</div>
     <div class="device-img">
-      <model-viewer src="assets/glb/X4-En-Black.glb" alt="Xteink X4 3D Model" interaction-prompt="none" auto-rotate camera-controls shadow-intensity="1" touch-action="pan-y"></model-viewer>
+      <model-viewer src="assets/glb/X4-En-Black.glb" poster="assets/images/poster-x4.png" alt="Xteink X4 3D Model" interaction-prompt="none" auto-rotate camera-controls shadow-intensity="1" touch-action="pan-y"></model-viewer>
     </div>
   </div>
   <div class="device-card">
     <div class="device-label">Xteink X4 Classic</div>
     <div class="device-img">
-      <model-viewer src="assets/glb/X4Classic-En-White.glb" alt="Xteink X4 Classic 3D Model" interaction-prompt="none" auto-rotate camera-controls shadow-intensity="1" touch-action="pan-y"></model-viewer>
+      <model-viewer src="assets/glb/X4Classic-En-White.glb" poster="assets/images/poster-x4c.png" alt="Xteink X4 Classic 3D Model" interaction-prompt="none" auto-rotate camera-controls shadow-intensity="1" touch-action="pan-y"></model-viewer>
     </div>
   </div>
   <div class="device-card">
     <div class="device-label">Xteink X4 Pro</div>
     <div class="device-img">
-      <model-viewer src="assets/glb/X4Pro-En-Black.glb" alt="Xteink X4 Pro 3D Model" interaction-prompt="none" auto-rotate camera-controls shadow-intensity="1" touch-action="pan-y"></model-viewer>
+      <model-viewer src="assets/glb/X4Pro-En-Black.glb" poster="assets/images/poster-x4pro.png" alt="Xteink X4 Pro 3D Model" interaction-prompt="none" auto-rotate camera-controls shadow-intensity="1" touch-action="pan-y"></model-viewer>
     </div>
   </div>
 </div>
