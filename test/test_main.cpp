@@ -24,6 +24,9 @@
 #include "StreamingEpdFontFamily.h"
 #include "book/BookEngine.h"
 #include "engine/InkEngine.h"
+#ifdef EENK_ENABLE_ZCODE
+#include "engine/ZMachineEngine.h"
+#endif
 #include <choice.h>
 #include "hal/sdl/mock/EInkDisplay.h"
 #include "os/AppSettings.h"
@@ -5192,6 +5195,50 @@ void test_settings_view_fr_screenshot(void) {
   TEST_ASSERT_EQUAL(1, 1);
 }
 
+#ifdef EENK_ENABLE_ZCODE
+extern std::vector<uint8_t> buildSyntheticZ3Story();
+
+void test_zmachine_move_screenshot(void) {
+  TestDisplay display;
+  MockInput input;
+  SDLStorage storage;
+  ZMachineEngine zEngine(display, input, storage);
+  auto story = buildSyntheticZ3Story();
+  TEST_ASSERT_TRUE(zEngine.loadStoryFromMemory(story.data(), story.size()));
+  zEngine.setActiveTab(ZMachineEngine::SheetTab::Move);
+  zEngine.renderFull(true);
+  saveBMP("test/golden/test_zmachine_move.bmp", display.eink.getFrameBuffer(),
+          display.getWidth(), display.getHeight());
+}
+
+void test_zmachine_actions_screenshot(void) {
+  TestDisplay display;
+  MockInput input;
+  SDLStorage storage;
+  ZMachineEngine zEngine(display, input, storage);
+  auto story = buildSyntheticZ3Story();
+  TEST_ASSERT_TRUE(zEngine.loadStoryFromMemory(story.data(), story.size()));
+  zEngine.setActiveTab(ZMachineEngine::SheetTab::Actions);
+  zEngine.session().appendToken("open");
+  zEngine.renderFull(true);
+  saveBMP("test/golden/test_zmachine_actions.bmp", display.eink.getFrameBuffer(),
+          display.getWidth(), display.getHeight());
+}
+
+void test_zmachine_keyboard_screenshot(void) {
+  TestDisplay display;
+  MockInput input;
+  SDLStorage storage;
+  ZMachineEngine zEngine(display, input, storage);
+  auto story = buildSyntheticZ3Story();
+  TEST_ASSERT_TRUE(zEngine.loadStoryFromMemory(story.data(), story.size()));
+  zEngine.renderFull(true);
+  zEngine.renderKeyboardOverlay("examine mailbox", false, false);
+  saveBMP("test/golden/test_zmachine_keyboard.bmp", display.eink.getFrameBuffer(),
+          display.getWidth(), display.getHeight());
+}
+#endif
+
 int main(int argc, char **argv) {
   UNITY_BEGIN();
   RUN_TEST(test_script_detector);
@@ -5351,6 +5398,16 @@ int main(int argc, char **argv) {
   RUN_TEST(test_eenk_core_story_runner);
   RUN_TEST(test_ota_slot_desc_parse_and_cache_match);
   RUN_TEST(test_ota_slot_verify_image_stream);
+
+#ifdef EENK_ENABLE_ZCODE
+  extern void test_eenk_zcore_blorb_probe_and_ifid();
+  extern void test_eenk_zcore_session_quetzal_and_undo();
+  RUN_TEST(test_eenk_zcore_blorb_probe_and_ifid);
+  RUN_TEST(test_eenk_zcore_session_quetzal_and_undo);
+  RUN_TEST(test_zmachine_move_screenshot);
+  RUN_TEST(test_zmachine_actions_screenshot);
+  RUN_TEST(test_zmachine_keyboard_screenshot);
+#endif
 #endif
   UNITY_END();
   return 0;

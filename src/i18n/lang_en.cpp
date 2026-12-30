@@ -183,6 +183,22 @@ constexpr Entry kEntries[] = {
     {StrId::FW_ERR_TOO_SMALL, "Firmware file is too small"},
     {StrId::FW_ERR_WRONG_DEVICE, "Firmware is for a different device"},
     {StrId::FW_ERR_WRITE, "Firmware write failed"},
+
+    // ── Z-machine parser runtime ────────────────────────────────────────────────
+    {StrId::Z_TAB_MOVE, "MOVE"},
+    {StrId::Z_TAB_ACTIONS, "ACT"},
+    {StrId::Z_TAB_WORDS, "WORDS"},
+    {StrId::Z_TAB_HISTORY, "HIST"},
+    {StrId::Z_PROMPT_PLACEHOLDER, "> Tap or type..."},
+    {StrId::Z_CHAR_PROMPT, "Press a key to continue"},
+    {StrId::Z_BTN_CONTINUE, "CONTINUE"},
+    {StrId::Z_KB_PROMPT, "Enter command"},
+    {StrId::Z_KB_OK, "OK"},
+    {StrId::Z_MENU_UNDO, "Undo Last Turn"},
+    {StrId::Z_MENU_SCORE_TURNS_FMT, "Score %d · %d turns"},
+    {StrId::Z_NOTE_UNDID, "[Undid last turn.]"},
+    {StrId::Z_NOTE_RESUMED, "[Resumed saved game.]"},
+    {StrId::Z_STORY_ENDED, "[Story ended.]"},
 };
 // clang-format on
 

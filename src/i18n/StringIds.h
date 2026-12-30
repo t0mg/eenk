@@ -172,7 +172,22 @@
   X(FW_ERR_TOO_LARGE) \
   X(FW_ERR_TOO_SMALL) \
   X(FW_ERR_WRONG_DEVICE) \
-  X(FW_ERR_WRITE)
+  X(FW_ERR_WRITE) \
+  /* Z-machine parser runtime (engine/ZMachineEngine) */ \
+  X(Z_TAB_MOVE) \
+  X(Z_TAB_ACTIONS) \
+  X(Z_TAB_WORDS) \
+  X(Z_TAB_HISTORY) \
+  X(Z_PROMPT_PLACEHOLDER) \
+  X(Z_CHAR_PROMPT) \
+  X(Z_BTN_CONTINUE) \
+  X(Z_KB_PROMPT) \
+  X(Z_KB_OK) \
+  X(Z_MENU_UNDO) \
+  X(Z_MENU_SCORE_TURNS_FMT) \
+  X(Z_NOTE_UNDID) \
+  X(Z_NOTE_RESUMED) \
+  X(Z_STORY_ENDED)
 // clang-format on
 
 enum class StrId : uint16_t {

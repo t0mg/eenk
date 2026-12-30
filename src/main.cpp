@@ -16,6 +16,10 @@
 #include "book/BookEngine.h"
 #include "i18n/I18n.h"
 #include "engine/InkEngine.h"
+#ifdef EENK_ENABLE_ZCODE
+#include "engine/ZMachineEngine.h"
+#include <eenk/EenkZBlorb.h>
+#endif
 #include "hal/sdl/SDLDisplay.h"
 #include "hal/sdl/SDLInput.h"
 #include "hal/sdl/SDLStorage.h"
@@ -87,6 +91,23 @@ int main(int argc, char *argv[]) {
     return 0;
   }
 
+#ifdef EENK_ENABLE_ZCODE
+  if (eenk::isZStoryFilename(storyPath)) {
+    ZMachineEngine zEngine(display, input, storage);
+    AppSettings settings = AppSettings::load();
+    zEngine.applySettings(settings);
+    input.setAutoSleepTimeout(settings.sleepTimeoutSec);
+    if (!zEngine.loadStoryFromPath(storyPath)) {
+      fprintf(stderr, "ERROR: Failed to load Z-machine story: %s\n", storyPath);
+      return 1;
+    }
+    while (!zEngine.isDone() && !display.shouldQuit()) {
+      zEngine.update();
+    }
+    return 0;
+  }
+#endif
+
   // Run the engine
   InkEngine engine(display, input, storage);
   AppSettings settings = AppSettings::load();
@@ -120,6 +141,10 @@ int main(int argc, char *argv[]) {
 
 #include "book/BookEngine.h"
 #include "engine/InkEngine.h"
+#ifdef EENK_ENABLE_ZCODE
+#include "engine/ZMachineEngine.h"
+#include <eenk/EenkZBlorb.h>
+#endif
 #include "i18n/I18n.h"
 
 #include "HalInit.h"
@@ -165,6 +190,9 @@ FlashCache *flashCache = nullptr;
 #endif
 #endif
 InkEngine *engine = nullptr;
+#ifdef EENK_ENABLE_ZCODE
+ZMachineEngine *zEngine = nullptr;
+#endif
 BookEngine *bookEngine = nullptr;
 SystemUI *systemUI = nullptr;
 BatteryMonitor *batteryMonitor = nullptr;
@@ -527,6 +555,23 @@ void setup() {
         std::size_t mappedSize = 0;
         const unsigned char *mappedPtr =
             sdStorage->readFileBinary(sdStoryPath, &mappedSize);
+#ifdef EENK_ENABLE_ZCODE
+        if (mappedPtr != nullptr && mappedSize >= 64 &&
+            eenk::isZStoryFilename(sdStoryPath)) {
+          storage = sdStorage;
+          zEngine = new ZMachineEngine(*display, *input, *storage);
+          zEngine->setFrontlight(frontlight);
+          zEngine->setBatteryWidget(batteryWidget);
+          zEngine->applySettings(AppSettings::load());
+          storyLoaded = zEngine->loadStoryFromMemory(mappedPtr, mappedSize, sdStoryPath);
+          sdStorage->freeBuffer(mappedPtr);
+          if (!storyLoaded) {
+            delete zEngine;
+            zEngine = nullptr;
+            errorMessage = I18n::tr(StrId::ERR_STORY_INVALID);
+          }
+        } else
+#endif
         if (mappedPtr != nullptr && mappedSize >= 128 &&
             memcmp(mappedPtr, "eenk", 4) == 0) {
           storage = sdStorage;
@@ -539,6 +584,7 @@ void setup() {
           // DO NOT free mappedPtr here! InkEngine uses it in-place and relies
           // on it persisting.
         } else {
+          if (mappedPtr) sdStorage->freeBuffer(mappedPtr);
           errorMessage = I18n::tr(StrId::ERR_STORY_INVALID);
           storyLoaded = false;
         }
@@ -672,6 +718,43 @@ void loop() {
     }
     return;
   }
+
+#ifdef EENK_ENABLE_ZCODE
+  if (zEngine) {
+    if (zEngine->shouldSleep()) {
+#ifdef PLATFORM_ESP32
+      zEngine->saveProgress();
+      BootManager::setBootMode(BootMode::INK_RUNTIME);
+      std::string titleStr = zEngine->storyTitle();
+      delete zEngine;
+      zEngine = nullptr;
+      if (!titleStr.empty()) {
+        systemUI->showSleepCover(I18n::tr(StrId::SLEEPING), titleStr.c_str());
+      } else {
+        systemUI->showSleepCover();
+      }
+      delay(500);
+      HalInit::prepareForSleep();
+      esp_deep_sleep_start();
+#endif
+    } else if (!zEngine->isDone()) {
+      zEngine->update();
+    } else {
+#ifdef PLATFORM_ESP32
+      zEngine->saveProgress();
+      if (systemUI) {
+        systemUI->showLoading(I18n::tr(StrId::LOADING), 1.0f);
+      }
+      delete zEngine;
+      zEngine = nullptr;
+      BootManager::setBootMode(BootMode::MENU);
+      delay(500);
+      ESP.restart();
+#endif
+    }
+    return;
+  }
+#endif
 
   if (engine && engine->shouldSleep()) {
 #ifdef PLATFORM_ESP32

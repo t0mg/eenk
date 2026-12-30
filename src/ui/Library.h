@@ -75,6 +75,7 @@ public:
     enum class ContentType : uint8_t {
       INK_STORY = 0,
       EPUB_BOOK = 1,
+      ZCODE_STORY = 2,
     } contentType = ContentType::INK_STORY;
     uint32_t thumbOffset = 0;   // Optional thumbnail offset in .media sidecar
     uint32_t thumbSize = 0;     // Optional thumbnail size

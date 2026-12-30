@@ -122,6 +122,7 @@ src/
 │   └── SdCacheStorage.cpp/.h # CacheStorage cache directory adapter
 ├── engine/
 │   ├── InkEngine.cpp/.h      # Core Ink story execution engine
+│   ├── ZMachineEngine.cpp/.h # Z-machine parser runtime (touch S3 + native, via EenkZCore + FreeInkUI OSK)
 │   └── StorySaveManager.cpp/.h # ENK2 save game serialization & checkpoint manager
 ├── fwupdate/
 │   ├── FirmwareFlasher.cpp/.h  # Verbatim CrossPoint SD firmware flasher (MIT)

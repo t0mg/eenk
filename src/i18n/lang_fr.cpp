@@ -188,6 +188,22 @@ constexpr Entry kEntries[] = {
     {StrId::FW_ERR_TOO_SMALL, "Fichier firmware trop petit"},
     {StrId::FW_ERR_WRONG_DEVICE, "Ce firmware est destiné à un autre appareil"},
     {StrId::FW_ERR_WRITE, "Échec de l'écriture du firmware"},
+
+    // ── Moteur Z-machine ────────────────────────────────────────────────────────
+    {StrId::Z_TAB_MOVE, "BOUGER"},
+    {StrId::Z_TAB_ACTIONS, "ACT."},
+    {StrId::Z_TAB_WORDS, "MOTS"},
+    {StrId::Z_TAB_HISTORY, "HIST."},
+    {StrId::Z_PROMPT_PLACEHOLDER, "> Touchez ou saisissez..."},
+    {StrId::Z_CHAR_PROMPT, "Appuyez sur une touche"},
+    {StrId::Z_BTN_CONTINUE, "CONTINUER"},
+    {StrId::Z_KB_PROMPT, "Saisir une commande"},
+    {StrId::Z_KB_OK, "OK"},
+    {StrId::Z_MENU_UNDO, "Annuler le dernier tour"},
+    {StrId::Z_MENU_SCORE_TURNS_FMT, "Score %d · %d tours"},
+    {StrId::Z_NOTE_UNDID, "[Dernier tour annulé.]"},
+    {StrId::Z_NOTE_RESUMED, "[Partie reprise.]"},
+    {StrId::Z_STORY_ENDED, "[Histoire terminée.]"},
 };
 // clang-format on
 

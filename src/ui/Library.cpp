@@ -13,6 +13,9 @@
 #include "ImageWidget.h"
 #include "NeuStyle.h"
 #include "QuickMenuWidget.h"
+#ifdef EENK_ENABLE_ZCODE
+#include <eenk/EenkZBlorb.h>
+#endif
 #include <GfxRenderer.h>
 #include <SDCardManager.h>
 #include <cctype>
@@ -378,6 +381,71 @@ void Library::sortEntries() {
 // ─── scanSD()
 // ─────────────────────────────────────────────────────────────────
 
+#ifdef EENK_ENABLE_ZCODE
+static bool probeZCodeFileForLibrary(const char *path, Library::StoryEntry &e) {
+  eenk::ZStoryProbe probe{};
+#ifdef PLATFORM_ESP32
+  File zf = SD_FS.open(path, FILE_READ);
+  if (!zf) return false;
+  const size_t fsize = zf.size();
+  auto readAt = +[](void *user, size_t offset, uint8_t *dst, size_t len) -> size_t {
+    File *fp = static_cast<File *>(user);
+    if (!fp->seek(offset)) return 0;
+    return fp->read(dst, len);
+  };
+  bool ok = eenk::probeZStoryMetadata(readAt, &zf, fsize, probe);
+  zf.close();
+  if (!ok) return false;
+#else
+  FILE *fp = fopen(path, "rb");
+  if (!fp) return false;
+  fseek(fp, 0, SEEK_END);
+  const long sz = ftell(fp);
+  const size_t fsize = sz > 0 ? static_cast<size_t>(sz) : 0;
+  auto readAt = +[](void *user, size_t offset, uint8_t *dst, size_t len) -> size_t {
+    FILE *f = static_cast<FILE *>(user);
+    if (fseek(f, static_cast<long>(offset), SEEK_SET) != 0) return 0;
+    return fread(dst, 1, len, f);
+  };
+  bool ok = eenk::probeZStoryMetadata(readAt, fp, fsize, probe);
+  fclose(fp);
+  if (!ok) return false;
+#endif
+
+  e.hasMetadata = !probe.title.empty();
+  if (!probe.title.empty()) {
+    strncpy(e.title, probe.title.c_str(), sizeof(e.title) - 1);
+    e.title[sizeof(e.title) - 1] = '\0';
+  } else {
+    // Strip extension & humanize filename stem
+    const char *slash = strrchr(path, '/');
+    const char *base = slash ? slash + 1 : path;
+    char stem[64] = {};
+    strncpy(stem, base, sizeof(stem) - 1);
+    char *dot = strrchr(stem, '.');
+    if (dot) *dot = '\0';
+    for (size_t i = 0; stem[i]; ++i) {
+      if (stem[i] == '_' || stem[i] == '-') stem[i] = ' ';
+    }
+    if (stem[0]) stem[0] = (char)toupper((unsigned char)stem[0]);
+    strncpy(e.title, stem, sizeof(e.title) - 1);
+    e.title[sizeof(e.title) - 1] = '\0';
+  }
+
+  if (!probe.author.empty()) {
+    strncpy(e.author, probe.author.c_str(), sizeof(e.author) - 1);
+    e.author[sizeof(e.author) - 1] = '\0';
+  } else if (probe.isBlorb && probe.zVersion > 0) {
+    snprintf(e.author, sizeof(e.author), "Z-Blorb (v%u)", (unsigned)probe.zVersion);
+  } else if (probe.isBlorb) {
+    snprintf(e.author, sizeof(e.author), "Z-Blorb");
+  } else {
+    snprintf(e.author, sizeof(e.author), "Z-Machine v%u", (unsigned)probe.zVersion);
+  }
+  return true;
+}
+#endif
+
 void Library::scanSD() {
   _numEntries = 0;
   _listTruncated = false;
@@ -424,7 +492,12 @@ void Library::scanSD() {
       } else {
         bool isBin = nameStr.endsWith(".bin") || nameStr.endsWith(".BIN");
         bool isEpub = nameStr.endsWith(".epub") || nameStr.endsWith(".EPUB");
-        if (isBin || isEpub) {
+#ifdef EENK_ENABLE_ZCODE
+        bool isZCode = !isBin && !isEpub && eenk::isZStoryFilename(baseName);
+#else
+        bool isZCode = false;
+#endif
+        if (isBin || isEpub || isZCode) {
           if (_numEntries >= _capacity) {
             // A story that does not fit: the list really is truncated.
             _listTruncated = true;
@@ -438,8 +511,13 @@ void Library::scanSD() {
             snprintf(e.path, sizeof(e.path), "%s/%s", dirPath, baseName);
           }
           e.sizeBytes = (uint32_t)f.size();
-          e.contentType = isEpub ? StoryEntry::ContentType::EPUB_BOOK
-                                 : StoryEntry::ContentType::INK_STORY;
+          if (isEpub) {
+            e.contentType = StoryEntry::ContentType::EPUB_BOOK;
+          } else if (isZCode) {
+            e.contentType = StoryEntry::ContentType::ZCODE_STORY;
+          } else {
+            e.contentType = StoryEntry::ContentType::INK_STORY;
+          }
 
           if (isBin) {
             StoryMetadata meta;
@@ -457,6 +535,13 @@ void Library::scanSD() {
               e.hasMetadata = false;
               titleFromPath(e.path, e.title, sizeof(e.title));
             }
+#ifdef EENK_ENABLE_ZCODE
+          } else if (isZCode) {
+            if (!probeZCodeFileForLibrary(e.path, e)) {
+              f = dir.openNextFile();
+              continue;
+            }
+#endif
           } else {
             // EPUB: derive title from filename for now
             // TODO: extract from OPF metadata via Book::open()
@@ -534,7 +619,12 @@ void Library::scanSD() {
                     (ext[3] == 'u' || ext[3] == 'U') &&
                     (ext[4] == 'b' || ext[4] == 'B'));
         }
-        if (isBin || isEpub) {
+#ifdef EENK_ENABLE_ZCODE
+        bool isZCode = !isBin && !isEpub && eenk::isZStoryFilename(name);
+#else
+        bool isZCode = false;
+#endif
+        if (isBin || isEpub || isZCode) {
           if (_numEntries >= _capacity) {
             // A story that does not fit: the list really is truncated.
             _listTruncated = true;
@@ -544,10 +634,22 @@ void Library::scanSD() {
           strncpy(e.path, fullPath, sizeof(e.path) - 1);
           e.sizeBytes = (uint32_t)st.st_size;
           e.hasMetadata = false;
-          e.contentType = isEpub ? StoryEntry::ContentType::EPUB_BOOK
-                                 : StoryEntry::ContentType::INK_STORY;
-          titleFromPath(e.path, e.title, sizeof(e.title));
-          e.author[0] = '\0';
+          if (isEpub) {
+            e.contentType = StoryEntry::ContentType::EPUB_BOOK;
+          } else if (isZCode) {
+            e.contentType = StoryEntry::ContentType::ZCODE_STORY;
+          } else {
+            e.contentType = StoryEntry::ContentType::INK_STORY;
+          }
+#ifdef EENK_ENABLE_ZCODE
+          if (isZCode) {
+            if (!probeZCodeFileForLibrary(e.path, e)) continue;
+          } else
+#endif
+          {
+            titleFromPath(e.path, e.title, sizeof(e.title));
+            e.author[0] = '\0';
+          }
 
           char savePath[256];
           StoryMetadata::getSavePath(e.path, savePath, sizeof(savePath));
