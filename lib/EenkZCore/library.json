@@ -1,0 +1,10 @@
+{
+  "name": "EenkZCore",
+  "version": "1.0.0",
+  "description": "Freestanding Z-machine (v1-v5, v7-v8, Z-Blorb, Quetzal) interpreter, lexicon, and session core shared between eenk firmware and eenk-dessen",
+  "license": "MIT",
+  "build": {
+    "srcDir": "src",
+    "includeDir": "src"
+  }
+}

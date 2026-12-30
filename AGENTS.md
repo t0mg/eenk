@@ -181,6 +181,7 @@ src/
 |---------|---------|
 | `ArabicShaper` | Arabic text shaping for RTL rendering |
 | `EenkCore` | Freestanding interactive fiction engine core (metadata, markup, tags, pager, package planner, ENK3 saves, `inkcpp` runner) shared with CrossPlay |
+| `EenkZCore` | Freestanding Z-machine (v1–v5, v7–v8, Z-Blorb, Quetzal, lexicon, session controller) shared between `eenk` firmware and `eenk-dessen` |
 | `EpdFont` | Bitmap font format and rendering |
 | `ExternalFont` | SD card font loading |
 | `FsAdapter` | Filesystem abstraction (SD/SPIFFS/Stdio) |
