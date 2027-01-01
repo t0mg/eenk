@@ -47,6 +47,15 @@ public:
   }
 
   /**
+   * True while the physical CONFIRM button is held down, read from the
+   * hardware at call time. Lets a screen tell a long press from a short one
+   * after receiving CONFIRM (which fires when the button goes down). Inputs
+   * that cannot tell (touch-only boards, test mocks) return false, so a long
+   * press is never detected on them.
+   */
+  virtual bool isConfirmHeld() { return false; }
+
+  /**
    * Returns the timestamp (in millis) of the last physical button
    * press/release.
    */

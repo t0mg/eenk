@@ -6,6 +6,7 @@
 //
 // run() blocks until:
 //   - The user selects an item  → sets BootManager and reboots
+//     (holding CONFIRM for LONG_PRESS_MS instead offers to delete the item)
 //   - The user presses RIGHT or BACK → returns false (caller shows
 //   SettingsView)
 #pragma once
@@ -101,6 +102,8 @@ protected:
   static constexpr int LIST_TOP_Y = HeaderWidget::HEIGHT + 2;
   static constexpr int ITEM_MARGIN_X =
       12; // left/right text margin within an entry
+  // Holding CONFIRM (the OPEN button) this long asks to delete the selection.
+  static constexpr uint32_t LONG_PRESS_MS = 2000;
 
   void parseThumbMetadata(StoryEntry &e);
   void parseEpubThumbCache(StoryEntry &e);
@@ -179,4 +182,13 @@ protected:
 
   // Set BootManager state and reboot into INK_RUNTIME for entry at index.
   void launchStory(int index);
+
+  // Called right after CONFIRM: waits while the button stays down and returns
+  // true once it has been held LONG_PRESS_MS (false on an early release).
+  bool isLongConfirmPress();
+
+  // Asks for confirmation, then deletes the entry at index (file, save,
+  // .media sidecar / EPUB cache not shared with another entry) and rescans.
+  // Cancelling leaves everything as is. The caller redraws the list.
+  void promptDeleteEntry(int index);
 };

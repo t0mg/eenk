@@ -158,6 +158,7 @@ src/
 ├── os/
 │   ├── AppSettings.cpp/.h    # User preferences (fonts, margins, sleep)
 │   ├── BootManager.cpp/.h    # Boot mode management (NVS-based)
+│   ├── ContentFiles.cpp/.h   # Delete a library entry with its save, .media sidecar / EPUB cache
 │   └── SdFontCatalogue.cpp/.h # SD card font discovery
 ├── serial/
 │   └── SerialFileServer.cpp/.h # USB serial file transfer protocol
