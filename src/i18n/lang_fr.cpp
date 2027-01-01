@@ -94,6 +94,9 @@ constexpr Entry kEntries[] = {
     {StrId::LIB_OPENING_BOOK, "Ouverture du livre..."},
     {StrId::LIB_RESUMING_STORY, "Reprise de l'histoire..."},
     {StrId::LIB_LOADING_STORY, "Chargement..."},
+    {StrId::LIB_DELETE_TITLE, "Supprimer"},
+    {StrId::LIB_DELETE_MSG_FMT, "Supprimer «" EENK_FR_NBSP "%s" EENK_FR_NBSP "» de la carte SD" EENK_FR_NBSP "?\n\nSa sauvegarde et ses données en cache seront aussi supprimées. Action irréversible."},
+    {StrId::LIB_DELETE_FAILED, "Impossible de supprimer le fichier."},
     // Short on purpose: HeaderWidget truncates at ~300 px, keep the count.
     {StrId::LIB_FULL_FMT, "Liste pleine (%d)"},
 

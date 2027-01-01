@@ -90,6 +90,9 @@ constexpr Entry kEntries[] = {
     {StrId::LIB_OPENING_BOOK, "Opening book..."},
     {StrId::LIB_RESUMING_STORY, "Resuming story..."},
     {StrId::LIB_LOADING_STORY, "Loading story..."},
+    {StrId::LIB_DELETE_TITLE, "Delete"},
+    {StrId::LIB_DELETE_MSG_FMT, "Delete \"%s\" from the SD card?\n\nIts save and cached data are deleted too. This cannot be undone."},
+    {StrId::LIB_DELETE_FAILED, "Could not delete the file."},
     {StrId::LIB_FULL_FMT, "Library full (%d)"},
 
     // ── Boot / story loading errors (main.cpp) ──────────────────────────────────

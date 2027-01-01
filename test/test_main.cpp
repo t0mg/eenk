@@ -40,6 +40,7 @@
 #include "ui/ModalDialogWidget.h"
 #include "ui/NeuStyle.h"
 #include "i18n/I18n.h"
+#include "os/ContentFiles.h"
 #include <Utf8.h>
 #include "ui/QuickMenuWidget.h"
 #include "ui/SettingsView.h"
@@ -5120,6 +5121,194 @@ void test_i18n_helpers(void) {
   TEST_ASSERT_EQUAL_STRING("] 7", f.c_str() + f.size() - 3);
 }
 
+// ── Library: delete an entry (long press on OPEN) ───────────────────────────
+
+static void testMkdir(const char *dir) {
+#ifdef _WIN32
+  _mkdir(dir);
+#else
+  mkdir(dir, 0755);
+#endif
+}
+
+static void testTouch(const char *path) {
+  FILE *f = fopen(path, "wb");
+  TEST_ASSERT_NOT_NULL_MESSAGE(f, path);
+  fputs("x", f);
+  fclose(f);
+}
+
+static bool testExists(const char *path) {
+  struct stat st;
+  return stat(path, &st) == 0;
+}
+
+void test_content_files_remove(void) {
+  testMkdir("test_tmp_delete");
+  testMkdir("test_tmp_delete/eenkdel_story");
+  testMkdir(".eenk_saves");
+  testMkdir(".eenk_cache");
+
+  // Ink story in its own folder: .bin + .media sidecar + save.
+  const char *story = "test_tmp_delete/eenkdel_story/main.bin";
+  auto sd = ContentFiles::derivedPaths(story, false);
+  TEST_ASSERT_EQUAL_STRING("test_tmp_delete/eenkdel_story/main.media", sd.media);
+  TEST_ASSERT_EQUAL_STRING(".eenk_saves/eenkdel_story.sav", sd.save);
+  TEST_ASSERT_EQUAL_STRING("", sd.cacheDir);
+  testTouch(story);
+  testTouch(sd.media);
+  testTouch(sd.save);
+  testTouch("test_tmp_delete/eenkdel_story/font.epdfont"); // never touched
+
+  // A save another entry still uses is kept.
+  TEST_ASSERT_TRUE(ContentFiles::removeEntry(
+      story, false, [&](const char *p) { return strcmp(p, sd.save) == 0; }));
+  TEST_ASSERT_FALSE(testExists(story));
+  TEST_ASSERT_FALSE(testExists(sd.media));
+  TEST_ASSERT_TRUE(testExists(sd.save));
+  TEST_ASSERT_TRUE(testExists("test_tmp_delete/eenkdel_story/font.epdfont"));
+  remove(sd.save);
+
+  // EPUB: .epub + save + cache folder (with a nested folder).
+  const char *book = "test_tmp_delete/eenkdel_book.epub";
+  auto bd = ContentFiles::derivedPaths(book, true);
+  TEST_ASSERT_EQUAL_STRING(".eenk_saves/eenkdel_book.sav", bd.save);
+  TEST_ASSERT_EQUAL_STRING(".eenk_cache/eenkdel_book", bd.cacheDir);
+  testTouch(book);
+  testTouch(bd.save);
+  testMkdir(bd.cacheDir);
+  testMkdir(".eenk_cache/eenkdel_book/sub");
+  testTouch(".eenk_cache/eenkdel_book/thumb.bin");
+  testTouch(".eenk_cache/eenkdel_book/sub/fb_0_0_0.bin");
+  TEST_ASSERT_TRUE(ContentFiles::removeEntry(book, true));
+  TEST_ASSERT_FALSE(testExists(book));
+  TEST_ASSERT_FALSE(testExists(bd.save));
+  TEST_ASSERT_FALSE(testExists(bd.cacheDir));
+
+  remove("test_tmp_delete/eenkdel_story/font.epdfont");
+  rmdir("test_tmp_delete/eenkdel_story");
+  rmdir("test_tmp_delete");
+}
+
+// Library over real files in test_tmp_delete/, exposing the delete flow.
+class DeleteTestLibrary : public Library {
+public:
+  using Library::Library;
+  int count() const { return _numEntries; }
+  int selected() const { return _selectedIndex; }
+  void select(int i) { _selectedIndex = i; }
+  const char *pathAt(int i) const { return _entries[i].path; }
+  void promptDelete(int i) { promptDeleteEntry(i); }
+  bool longPress() { return isLongConfirmPress(); }
+  void scan() { scanSD(); }
+
+protected:
+  void scanSD() override {
+    clearEntries();
+    _numEntries = 0;
+    const char *files[] = {"test_tmp_delete/a.bin", "test_tmp_delete/b.bin",
+                           "test_tmp_delete/c.epub"};
+    for (const char *p : files) {
+      if (!testExists(p))
+        continue;
+      StoryEntry &e = _entries[_numEntries++];
+      snprintf(e.path, sizeof(e.path), "%s", p);
+      titleFromPath(p, e.title, sizeof(e.title));
+      e.contentType = strstr(p, ".epub") ? StoryEntry::ContentType::EPUB_BOOK
+                                         : StoryEntry::ContentType::INK_STORY;
+      e.sizeBytes = 1;
+    }
+    finishScan();
+  }
+};
+
+// CONFIRM reported held for a while, then released.
+class HeldConfirmInput : public QueueMockInput {
+public:
+  uint32_t releaseAfterMs = 0;
+  uint32_t start = 0;
+  bool isConfirmHeld() override {
+    if (start == 0)
+      start = millis();
+    return millis() - start < releaseAfterMs;
+  }
+};
+
+void test_library_delete_entry(void) {
+  testMkdir("test_tmp_delete");
+  testTouch("test_tmp_delete/a.bin");
+  testTouch("test_tmp_delete/b.bin");
+  testTouch("test_tmp_delete/c.epub");
+
+  TestDisplay display;
+  BatteryMonitor battery;
+  BatteryWidget widget(display.renderer, battery);
+  AppSettings settings = AppSettings::defaults();
+
+  // Short press opens, a 2 s hold is a long press.
+  {
+    HeldConfirmInput input;
+    DeleteTestLibrary lib(display, input, widget, nullptr, settings);
+    input.releaseAfterMs = 100;
+    TEST_ASSERT_FALSE(lib.longPress());
+    input.start = 0;
+    input.releaseAfterMs = 5000;
+    const uint32_t t0 = millis();
+    TEST_ASSERT_TRUE(lib.longPress());
+    TEST_ASSERT_TRUE(millis() - t0 >= 2000);
+    TEST_ASSERT_TRUE(millis() - t0 < 4000); // does not wait for the release
+  }
+
+  // Cancel keeps the file.
+  {
+    QueueMockInput input;
+    input.push(ButtonEvent::BACK);
+    DeleteTestLibrary lib(display, input, widget, nullptr, settings);
+    lib.scan();
+    TEST_ASSERT_EQUAL(3, lib.count());
+    lib.promptDelete(1);
+    TEST_ASSERT_TRUE(testExists("test_tmp_delete/b.bin"));
+    TEST_ASSERT_EQUAL(3, lib.count());
+  }
+
+  // Confirm deletes, the list is rescanned and the selection stays in place.
+  {
+    QueueMockInput input;
+    input.push(ButtonEvent::CONFIRM);
+    DeleteTestLibrary lib(display, input, widget, nullptr, settings);
+    lib.scan();
+    lib.select(2);
+    lib.promptDelete(2);
+    TEST_ASSERT_FALSE(testExists("test_tmp_delete/c.epub"));
+    TEST_ASSERT_EQUAL(2, lib.count());
+    TEST_ASSERT_EQUAL(1, lib.selected());
+    TEST_ASSERT_EQUAL_STRING("test_tmp_delete/b.bin", lib.pathAt(1));
+  }
+
+  remove("test_tmp_delete/a.bin");
+  remove("test_tmp_delete/b.bin");
+  rmdir("test_tmp_delete");
+}
+
+void test_library_delete_dialog_screenshot(void) {
+  TestDisplay display;
+  MockInput input; // QUIT: the dialog renders once and cancels
+  BatteryMonitor battery;
+  BatteryWidget widget(display.renderer, battery);
+  AppSettings settings = AppSettings::defaults();
+
+  TestLibrary lib(display, input, widget, nullptr, settings);
+  lib.run(); // renders the list, then QUIT returns
+  ModalDialogWidget::show(
+      display, input, &widget, I18n::tr(StrId::LIB_DELETE_TITLE),
+      I18n::format(I18n::tr(StrId::LIB_DELETE_MSG_FMT), "The Hitchhiker's Guide")
+          .c_str());
+
+  saveBMP("test/golden/test_library_delete_dialog.bmp",
+          display.eink.getFrameBuffer(), display.getWidth(), display.getHeight());
+  TEST_ASSERT_EQUAL(1, 1);
+}
+
 // printf conversions of a format string, e.g. "%u.%u MB" -> {"%u", "%u"}.
 static std::vector<std::string> printfConversions(const char *s) {
   std::vector<std::string> out;
@@ -5204,6 +5393,9 @@ int main(int argc, char **argv) {
   RUN_TEST(test_battery_widget_screenshot);
   RUN_TEST(test_library_screenshot);
   RUN_TEST(test_library_with_epub);
+  RUN_TEST(test_content_files_remove);
+  RUN_TEST(test_library_delete_entry);
+  RUN_TEST(test_library_delete_dialog_screenshot);
   RUN_TEST(test_library_capacity);
   RUN_TEST(test_library_sort_case_insensitive);
   RUN_TEST(test_library_full_screenshot);

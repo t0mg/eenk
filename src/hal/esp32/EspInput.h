@@ -14,6 +14,7 @@ public:
   uint32_t getLastActivityTime() const override { return _lastActivityMs; }
   void setAutoSleepTimeout(uint16_t seconds) override { _timeoutSec = seconds; }
   void resetActivityTimer() override;
+  bool isConfirmHeld() override;
 
 private:
   void mapNormalizedToPortrait(float nx, float ny, int &sx, int &sy) const;

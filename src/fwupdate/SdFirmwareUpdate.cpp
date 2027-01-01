@@ -131,6 +131,7 @@ class SleepAwareInput : public IInput {
   uint32_t getLastActivityTime() const override { return _inner.getLastActivityTime(); }
   void setAutoSleepTimeout(uint16_t seconds) override { _inner.setAutoSleepTimeout(seconds); }
   void resetActivityTimer() override { _inner.resetActivityTimer(); }
+  bool isConfirmHeld() override { return _inner.isConfirmHeld(); }
 
  private:
   IInput& _inner;

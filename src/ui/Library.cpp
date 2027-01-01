@@ -6,9 +6,11 @@
 #include "BatteryWidget.h"
 #include "ListItemWidget.h"
 #include "LoadingWidget.h"
+#include "ModalDialogWidget.h"
 #include "StoryMetadata.h"
 #include "SystemUI.h"
 #include "os/BootManager.h"
+#include "os/ContentFiles.h"
 
 #include "ImageWidget.h"
 #include "NeuStyle.h"
@@ -20,6 +22,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <new>
+#include <string>
 
 #if defined(PLATFORM_ESP32) || defined(PLATFORM_NATIVE)
 #ifdef PLATFORM_ESP32
@@ -32,6 +35,7 @@
 #include <esp_sleep.h>
 
 #else
+#include <Arduino.h> // mock millis() / delay()
 #include <dirent.h>
 #include <sys/stat.h>
 #endif
@@ -931,6 +935,85 @@ void Library::launchStory(int index) {
   // On native it calls exit(0).
 }
 
+// ─── isLongConfirmPress()
+// ─────────────────────────────────────────────────────────
+
+bool Library::isLongConfirmPress() {
+  const uint32_t start = millis();
+  while (_input.isConfirmHeld()) {
+    if (millis() - start >= LONG_PRESS_MS) {
+#ifdef PLATFORM_ESP32
+      Serial.println("[Library] CONFIRM long press: delete prompt");
+#endif
+      return true; // still held: the delete dialog opens under the finger
+    }
+    delay(10);
+  }
+#ifdef PLATFORM_ESP32
+  Serial.printf("[Library] CONFIRM short press (%u ms): open\n",
+                (unsigned)(millis() - start));
+#endif
+  return false;
+}
+
+// ─── promptDeleteEntry()
+// ──────────────────────────────────────────────────────────
+
+void Library::promptDeleteEntry(int index) {
+  if (index < 0 || index >= _numEntries)
+    return;
+
+  // Copy: the rescan below rewrites _entries.
+  const StoryEntry e = _entries[index];
+  const bool isEpub = e.contentType == StoryEntry::ContentType::EPUB_BOOK;
+
+  const std::string msg =
+      I18n::format(I18n::tr(StrId::LIB_DELETE_MSG_FMT), e.title);
+  if (!ModalDialogWidget::show(_display, _input, &_battery,
+                               I18n::tr(StrId::LIB_DELETE_TITLE), msg.c_str()))
+    return; // cancelled
+
+  // Keep a save / sidecar / cache another entry still uses (same folder or
+  // same file name elsewhere).
+  auto isShared = [this, index](const char *derived) {
+    for (int j = 0; j < _numEntries; ++j) {
+      if (j == index)
+        continue;
+      const auto d = ContentFiles::derivedPaths(
+          _entries[j].path,
+          _entries[j].contentType == StoryEntry::ContentType::EPUB_BOOK);
+      if (strcmp(d.save, derived) == 0 || strcmp(d.media, derived) == 0 ||
+          strcmp(d.cacheDir, derived) == 0)
+        return true;
+    }
+    return false;
+  };
+
+#ifdef PLATFORM_ESP32
+  Serial.printf("[Library] Deleting: %s\n", e.path);
+#endif
+  if (!ContentFiles::removeEntry(e.path, isEpub, isShared)) {
+    SystemUI ui(_display);
+    ui.showMessage(I18n::tr(StrId::LIB_DELETE_TITLE),
+                   I18n::tr(StrId::LIB_DELETE_FAILED));
+    while (_input.pollInput() == ButtonEvent::NONE) {
+      delay(10);
+    }
+    return;
+  }
+
+  // Do not leave the boot path on a file that no longer exists.
+  if (e.isCurrentlyLoaded)
+    BootManager::setStoryPath("");
+
+  scanSD();
+  // Stay where the deleted entry was rather than jumping elsewhere.
+  _selectedIndex = std::min(index, _numEntries - 1);
+  if (_selectedIndex < 0)
+    _selectedIndex = 0;
+  clampScroll();
+}
+
 // ─── run()
 // ────────────────────────────────────────────────────────────────────
 
@@ -1066,8 +1149,13 @@ bool Library::run() {
 
     case ButtonEvent::CONFIRM:
       if (_numEntries > 0) {
-        launchStory(_selectedIndex);
-        // launchStory reboots or exits; we never get here on ESP32.
+        if (isLongConfirmPress()) {
+          promptDeleteEntry(_selectedIndex);
+          render();
+        } else {
+          launchStory(_selectedIndex);
+          // launchStory reboots or exits; we never get here on ESP32.
+        }
       }
       break;
 

@@ -109,6 +109,7 @@ Buttons are used as follows in eenk:
 | **DOWN / RIGHT** | Scroll text down / Next choice | Next page | Move selection down | Move selection down |
 | **BACK / QUIT / MENU** | Open exit dialog (save & pause) | Open exit dialog (save & pause) | Open Settings panel | Exit Settings (saves automatically) |
 | **CONFIRM / SELECT / POWER (Short press)** | Confirm selected choice | Next page | Launch selected story | Cycle value / Run action |
+| **CONFIRM / OPEN (Hold 2 s)** | — | — | Delete selected story or book (asks first) | — |
 | **POWER (Long Press)** | Save progress and sleep | Bookmark page and sleep | Sleep | Save settings and sleep |
 
 Generally speaking when there are modal windows or a footer with labels, the corresponding chin button should be used.
@@ -198,6 +199,7 @@ When you power on the device, the **Library** displays all available stories fou
 - Each entry displays the story's title, author, file size, and thumbnail preview.
 - Stories that are currently loaded or have existing save states display a badge indicator.
 - Use **UP / DOWN** to navigate and **CONFIRM** or a short press on **POWER** to launch a story.
+- To delete the selected story or book, hold the **CONFIRM / OPEN** button for 2 seconds. A dialog asks for confirmation: **Confirm** deletes the file from the SD card, together with its save and cached data (the `.media` sidecar of a story, the page cache of a book); **Cancel** returns to the library unchanged. Folders and fonts are never removed, nor a save or cache another entry still uses. Holding **POWER** still puts the device to sleep, and touch screens have no long press: delete from a computer there.
 
 ### Loading & Memory Architecture
 

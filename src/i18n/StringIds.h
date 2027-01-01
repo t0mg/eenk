@@ -84,6 +84,9 @@
   X(LIB_OPENING_BOOK) \
   X(LIB_RESUMING_STORY) \
   X(LIB_LOADING_STORY) \
+  X(LIB_DELETE_TITLE) \
+  X(LIB_DELETE_MSG_FMT) \
+  X(LIB_DELETE_FAILED) \
   X(LIB_FULL_FMT) \
   /* Boot / story loading errors (main.cpp) */ \
   X(ERR_SYSTEM_TITLE) \

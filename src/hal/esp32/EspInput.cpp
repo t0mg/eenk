@@ -14,6 +14,28 @@ void EspInput::resetActivityTimer() {
   _lastActivityMs = millis();
 }
 
+bool EspInput::isConfirmHeld() {
+  // A CONFIRM issued by a dedicated power button (see pollInput) is only
+  // reported after release, so it never counts as held here.
+  const auto style = BoardConfig::ACTIVE.inputStyle;
+  const int confirmPin = BoardConfig::ACTIVE.input.confirm;
+  bool held = false;
+  if (style == BoardConfig::InputStyle::XteinkAdcLadder) {
+    // Resistor ladder: only InputManager can decode which key is down.
+    _input.update();
+    held = _input.isPressed(InputManager::BTN_CONFIRM);
+  } else if (style == BoardConfig::InputStyle::DigitalConfirmPowerHold) {
+    held = false; // Confirm shares the power key: holding it means sleep
+  } else if (confirmPin >= 0) {
+    // Dedicated active-low GPIO key (X4 Classic, ...): read the level itself
+    // rather than InputManager's debounced event state.
+    held = digitalRead(confirmPin) == LOW;
+  }
+  if (held)
+    _lastActivityMs = millis();
+  return held;
+}
+
 bool EspInput::getTouchPosition(int &x, int &y) const {
   if (_hasTap) {
     x = _tapX;

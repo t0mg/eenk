@@ -14,6 +14,17 @@ void SDLInput::resetActivityTimer() {
     _lastActivityMs = millis();
 }
 
+bool SDLInput::isConfirmHeld() {
+    SDL_PumpEvents();
+    const Uint8* keys = SDL_GetKeyboardState(nullptr);
+    // Same keys as CONFIRM in pollInput().
+    const bool held = keys[SDL_SCANCODE_RETURN] || keys[SDL_SCANCODE_RETURN2] ||
+                      keys[SDL_SCANCODE_SPACE];
+    if (held)
+        _lastActivityMs = millis();
+    return held;
+}
+
 bool SDLInput::getTouchPosition(int &x, int &y) const {
     if (_hasTap) {
         x = _tapX;
@@ -111,6 +122,10 @@ ButtonEvent SDLInput::pollInput()
                 return ButtonEvent::RIGHT;
             // CONFIRM
             case SDLK_RETURN: case SDLK_RETURN2: case SDLK_SPACE:
+                // Like the device button, a held key confirms only once:
+                // auto-repeat must not validate a dialog opened by a long press.
+                if (ev.key.repeat)
+                    break;
                 _lastActivityMs = millis();
                 return ButtonEvent::CONFIRM;
             // BACK / QUIT
